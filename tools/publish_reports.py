@@ -55,6 +55,32 @@ def md_to_html(text: str) -> str:
     return markdown.markdown(text, extensions=["tables"])
 
 
+# サイトに出さない節（VPS の運用向け）。旧パイプラインも外していた
+PRIVATE_H2 = ("健全性",)
+
+
+def strip_private(html: str) -> str:
+    """`<h2>N. 健全性</h2>` から次の `<h2>` の手前までを落とし、残りの h2 の番号を詰める。
+
+    ★ 健全性はコレクタの稼働状況（失敗回数など）で、運用者向け。
+      PC 版の fetch_reports.py もここを外して出していた（2026-10 の JSON で確認）。
+    """
+    parts = re.split(r"(?=<h2>)", html)
+    keep = [p for p in parts
+            if not any(re.match(r"<h2>\d+\. %s</h2>" % re.escape(t), p)
+                       for t in PRIVATE_H2)]
+    n = 0
+
+    def renum(m):
+        nonlocal n
+        n += 1
+        return "<h2>%d. " % n
+    out = "".join(re.sub(r"^<h2>\d+\. ", renum, p) for p in keep)
+    # ★ `<details>`（injury report の版の一覧など）も運用向けで、PC 版は外していた。
+    #   中身は生の Markdown のまま残る（python-markdown は HTML ブロックの中を変換しない）
+    return re.sub(r"<details>.*?</details>\n*", "", out, flags=re.S)
+
+
 def section(md: str, title: str) -> str | None:
     """見出し `title` から次の見出しまでの本文。無ければ None"""
     lines = md.splitlines()
@@ -100,7 +126,7 @@ def build() -> list[dict]:
     index = []
     for day in days:
         md = (SRC / (day + ".md")).read_text(encoding="utf-8")
-        rec = {"day": day, "summary": summarize(day, md), "html": md_to_html(md)}
+        rec = {"day": day, "summary": summarize(day, md), "html": strip_private(md_to_html(md))}
         if not rec["summary"]:
             print("  [warn] 要約を作れなかった: %s" % day)
         write(OUT / "reports" / (day + ".json"), dump(rec))
