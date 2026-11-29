@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish /opt/nba/reports/*.md to the site repo (public/data1/reports)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=nba
+WorkingDirectory=/opt/nba/rwwdrpca123-
+ExecStart=/opt/nba/venv/bin/python -I /opt/nba/rwwdrpca123-/tools/publish_reports.py
+TimeoutStartSec=900
