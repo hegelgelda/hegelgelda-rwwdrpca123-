@@ -1,0 +1,9 @@
+[Unit]
+Description=Publish daily reports hourly at :20 (props publish runs at :00 / :30)
+
+[Timer]
+OnCalendar=*-*-* *:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
