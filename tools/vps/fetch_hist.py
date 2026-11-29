@@ -45,6 +45,7 @@ import json
 import os
 import sys
 import time
+import warnings
 from pathlib import Path
 
 import duckdb
@@ -194,6 +195,7 @@ def rload(gid, name):
 def fetch_games(game_ids, max_games=None, no_stats=False):
     from nba_api.live.nba.endpoints import boxscore, playbyplay
     from nba_api.stats.endpoints import (boxscoreplayertrackv3, boxscoresummaryv2,
+                                         boxscoresummaryv3,
                                          gamerotation)
     n = 0
     for gid in game_ids:
@@ -224,10 +226,28 @@ def fetch_games(game_ids, max_games=None, no_stats=False):
                 rsave(gid, "rot", r.get_normalized_dict())
                 got.append("rot")
         if "sum" in need:
-            r = call(lambda: boxscoresummaryv2.BoxScoreSummaryV2(game_id=gid, timeout=60))
-            if r:
-                d = r.get_normalized_dict()
-                rsave(gid, "sum", {"InactivePlayers": d.get("InactivePlayers", [])})
+            # ★ 欠場は V3 から取る。V2 は 2025-04 以降の試合で空の応答（JSONDecodeError）を
+            #   返すことが多い（2026-11 の VPS で実測）。V3 で取れないときだけ V2 を 1 回試す
+            inact = None
+            r = call(lambda: boxscoresummaryv3.BoxScoreSummaryV3(game_id=gid, timeout=60), 2)
+            if r is not None:
+                try:
+                    d = r.inactive_players.get_data_frame()
+                    inact = [{"TEAM_ID": x.get("teamId"), "PLAYER_ID": x.get("personId"),
+                              "FIRST_NAME": x.get("firstName"),
+                              "LAST_NAME": x.get("familyName")}
+                             for x in d.to_dict("records")]
+                except Exception as e:                          # noqa: BLE001
+                    say("    [warn] V3 の欠場を読めない: %s" % str(e)[:100])
+            if inact is None:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    r = call(lambda: boxscoresummaryv2.BoxScoreSummaryV2(
+                        game_id=gid, timeout=60), 1)
+                if r is not None:
+                    inact = r.get_normalized_dict().get("InactivePlayers", [])
+            if inact is not None:
+                rsave(gid, "sum", {"InactivePlayers": inact})
                 got.append("sum")
         if "trk" in need:
             r = call(lambda: boxscoreplayertrackv3.BoxScorePlayerTrackV3(
