@@ -119,7 +119,11 @@ def main() -> int:
 
     db, pdb = HIST / "nba_hist.duckdb", HIST / "nba_hist_pbp.duckdb"
     env = dict(os.environ, NBA_DUCKDB=str(db), NBA_PBP_DUCKDB=str(pdb),
-               NBA_LIVE_LOCAL="1", NBA_HIST_DIR=str(HIST))
+               NBA_LIVE_LOCAL="1", NBA_HIST_DIR=str(HIST),
+               # ★ build_players.py は既定が PC のパス（C:\nba\...）。
+               #   build_games.py が書き出した VPS 上の JSON を読ませる
+               NBA_INJURY_JSON=os.environ.get("NBA_INJURY_JSON")
+               or "/opt/nba/reports/injury_games.json")
 
     t0 = time.time()
     fh = [PY, "-I", HERE / "fetch_hist.py"]
