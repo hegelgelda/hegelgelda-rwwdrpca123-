@@ -257,6 +257,11 @@ def report(con) -> None:
         order by tip_utc limit 10
     """).df().to_string(index=False))
 
+    # ★ --no-team-schedule のときは team_schedule が無い（VPS の DB など）
+    if not con.execute("select count(*) from information_schema.tables "
+                       "where table_name = 'team_schedule'").fetchall()[0][0]:
+        print("\n日程要因の検算は飛ばした（team_schedule が無い）")
+        return
     sub("日程要因（B2B・休養日数）の分布 — レギュラーシーズン")
     print(con.execute("""
         select season, count(*) チーム試合,
