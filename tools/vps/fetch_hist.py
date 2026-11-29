@@ -122,12 +122,13 @@ def season_keys():
 def fetch_season_logs(cache, refresh_all=False):
     from nba_api.stats.endpoints import playergamelogs, teamgamelogs
     cache.execute("create table if not exists fetched (kind varchar, season varchar, "
-                  "stype varchar, n int, at timestamp)")
+                  "stype varchar, n int, fetched_at timestamp)")
     for kind, s, st in season_keys():
         done = cache.execute("select n from fetched where kind=? and season=? and stype=?",
-                             [kind, s, st]).fetchone()
+                             [kind, s, st]).fetchall()
         # ★ 過去の季は 1 度取れば動かない。今季だけ毎回取り直す
-        if done is not None and s != SEASON and not refresh_all:
+        # ★ fetchall で読み切る。DuckDB 2 は読み残しがあると次の register() が落ちる
+        if done and s != SEASON and not refresh_all:
             continue
         if kind == "tadv":
             ep = lambda: teamgamelogs.TeamGameLogs(               # noqa: E731
@@ -144,22 +145,25 @@ def fetch_season_logs(cache, refresh_all=False):
             continue
         d = r.get_data_frames()[0]
         d.columns = [c.lower() for c in d.columns]
-        if kind == "pbase" and "min_sec" not in d.columns:
-            d["min_sec"] = d["min"].map(min_sec)
-        cols = {"pbase": PBASE, "padv": PADV, "tadv": TADV}[kind]
-        for c in cols:
-            if c not in d.columns:
-                d[c] = None
-        d = d[cols].copy()
-        d["season_fetched"] = s
-        d["season_type"] = st
         tbl = "c_" + kind
-        cache.register("_d", d)
-        cache.execute("create table if not exists %s as select * from _d limit 0" % tbl)
-        cache.execute("delete from %s where season_fetched=? and season_type=?" % tbl,
-                      [s, st])
-        cache.execute("insert into %s by name select * from _d" % tbl)
-        cache.unregister("_d")
+        # ★ まだ行われていない種別（今季のプレーオフなど）は 0 行で、列も無いことがある。
+        #   取ったことだけ記録して表には入れない（列の型が決まらない表を作らない）
+        if len(d):
+            if kind == "pbase" and "min_sec" not in d.columns:
+                d["min_sec"] = d["min"].map(min_sec)
+            cols = {"pbase": PBASE, "padv": PADV, "tadv": TADV}[kind]
+            for c in cols:
+                if c not in d.columns:
+                    d[c] = None
+            d = d[cols].copy()
+            d["season_fetched"] = s
+            d["season_type"] = st
+            cache.register("_d", d)
+            cache.execute("create table if not exists %s as select * from _d limit 0" % tbl)
+            cache.execute("delete from %s where season_fetched=? and season_type=?" % tbl,
+                          [s, st])
+            cache.execute("insert into %s by name select * from _d" % tbl)
+            cache.unregister("_d")
         cache.execute("delete from fetched where kind=? and season=? and stype=?",
                       [kind, s, st])
         cache.execute("insert into fetched values (?,?,?,?,now())", [kind, s, st, len(d)])
@@ -394,6 +398,15 @@ def main() -> int:
     if not a.no_fetch:
         say("== シーズン単位のログ")
         fetch_season_logs(cache, a.refresh_all)
+    have = {r[0] for r in cache.execute(
+        "select table_name from information_schema.tables").fetchall()}
+    if not {"c_pbase", "c_tadv"} <= have:
+        say("シーズンログがまだ無い（stats.nba.com に届かなかった？）。中止する")
+        return 1
+    if "c_padv" not in have:
+        cache.execute("create table c_padv (game_id varchar, player_id bigint, "
+                      "usg_pct double, ts_pct double, off_rating double, "
+                      "def_rating double, season_fetched varchar, season_type varchar)")
     gids = [r[0] for r in cache.execute(
         "select distinct game_id from c_tadv where season_fetched = ? order by 1",
         [SEASON]).fetchall()]

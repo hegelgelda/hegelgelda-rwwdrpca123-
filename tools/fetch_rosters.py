@@ -180,7 +180,7 @@ def main() -> None:
         new = pd.concat(frames, ignore_index=True)
         exists = con.execute(
             "select count(*) from information_schema.tables "
-            "where table_name = 'team_roster'").fetchone()[0]
+            "where table_name = 'team_roster'").fetchall()[0][0]  # DuckDB 2: 読み切らないと register() が落ちる
         con.register("_r", new)
         if exists:
             con.execute("delete from team_roster where season = ?", [a.season])

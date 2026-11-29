@@ -303,7 +303,7 @@ def main() -> None:
 
         con = duckdb.connect(a.db)
         exists = con.execute("select count(*) from information_schema.tables "
-                             "where table_name = 'game_schedule'").fetchone()[0]
+                             "where table_name = 'game_schedule'").fetchall()[0][0]  # DuckDB 2: 読み切らないと register() が落ちる
         con.register("_n", new)
         if exists:
             con.execute("delete from game_schedule where season in "
