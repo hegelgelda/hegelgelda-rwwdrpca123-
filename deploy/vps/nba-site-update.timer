@@ -1,0 +1,9 @@
+[Unit]
+Description=Rebuild season pages daily at 10:40 UTC (05:40 ET / 19:40 JST)
+
+[Timer]
+OnCalendar=*-*-* 10:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
