@@ -1,0 +1,12 @@
+[Unit]
+Description=Rebuild season pages (games / standings / players) from nba_api and push
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=nba
+WorkingDirectory=/opt/nba/rwwdrpca123-
+Environment=NBA_HIST_DIR=/opt/nba/hist
+ExecStart=/opt/nba/venv/bin/python -I /opt/nba/rwwdrpca123-/tools/vps/update_site.py
+TimeoutStartSec=7200

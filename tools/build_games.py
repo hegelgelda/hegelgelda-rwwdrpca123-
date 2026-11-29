@@ -88,15 +88,21 @@ NOTES: dict = {}          # game_id -> [{t, c}]。main で読む
 
 # VPS から取ってくる中間ファイル（injury とオッズ）
 HOST = os.environ.get("NBA_LIVE_HOST", "root@155.138.226.166")
+# ★ VPS 上で走らせるとき（PC 故障後の運用）は NBA_LIVE_LOCAL=1。
+#   SSH / scp を使わず、同じ機械で書き出しスクリプトを回して直に読む。
+LIVE_LOCAL = bool(os.environ.get("NBA_LIVE_LOCAL"))
+LIVE_ROOT = Path(os.environ.get("NBA_LIVE_ROOT") or "/opt/nba")
 INJ_REMOTE = "/opt/nba/reports/injury_games.json"
-INJ_LOCAL = Path(r"C:\nba\reports\injury_games.json")
+INJ_LOCAL = Path(os.environ.get("NBA_INJURY_JSON")
+                 or (INJ_REMOTE if LIVE_LOCAL else r"C:\nba\reports\injury_games.json"))
 ODDS_REMOTE = "/opt/nba/reports/odds_games.json"
 # 試合ごとのコメント記録。サイトの `#/記録` で書き出した JSON をここに置くと
 # 試合ページに焼き込まれ、**どの端末からでも読める**ようになる。
 # ★ 無くても構わない（ブラウザの localStorage にある記録はそのまま出る）。
 NOTES_LOCAL = Path(os.environ.get("NBA_GAME_NOTES")
                    or r"C:\nba\reports\game_notes.json")
-ODDS_LOCAL = Path(r"C:\nba\reports\odds_games.json")
+ODDS_LOCAL = Path(os.environ.get("NBA_ODDS_JSON")
+                  or (ODDS_REMOTE if LIVE_LOCAL else r"C:\nba\reports\odds_games.json"))
 _SYS = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "OpenSSH"
 SSH = str(_SYS / "ssh.exe") if (_SYS / "ssh.exe").exists() else "ssh"
 SCP = str(_SYS / "scp.exe") if (_SYS / "scp.exe").exists() else "scp"
@@ -133,6 +139,20 @@ def pull(script: str, remote: str, local: Path) -> dict:
     ★ 失敗しても落とさない。VPS に届かない日でも、試合ページ自体は
       モデル側のデータだけで作れる（オッズと injury の欄が空になるだけ）。
     """
+    if LIVE_LOCAL:
+        # 同じ機械で回す（nba ユーザーで走っている前提なので sudo は要らない）
+        r = subprocess.run([str(LIVE_ROOT / "venv" / "bin" / "python"), "-I",
+                            "nba_live/tools/%s" % script], cwd=str(LIVE_ROOT),
+                           capture_output=True, encoding="utf-8", errors="replace",
+                           timeout=600)
+        if r.returncode != 0:
+            print("  [warn] 書き出しに失敗 (%s): %s" % (script, (r.stderr or "")[-300:]))
+        else:
+            print("  live: %s" % (r.stdout or "").strip()[-200:])
+        if not local.exists():
+            return {}
+        with open(local, encoding="utf-8") as f:
+            return json.load(f).get("games", {})
     cmd = ("cd /opt/nba && sudo -u nba /opt/nba/venv/bin/python -I "
            "nba_live/tools/%s" % script)
     r = subprocess.run([SSH, "-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
@@ -515,7 +535,11 @@ def main() -> None:
         rows = [r for r in rows if r[0] == a.game]
     print("対象 %d 試合" % len(rows))
 
-    index, made, total, skipped, removed = [], 0, 0, 0, 0
+    index, made, total, skipped, removed, pending = [], 0, 0, 0, 0, 0
+    ready = None
+    if con.execute("select count(*) from information_schema.tables "
+                   "where table_name = 'game_ready'").fetchone()[0]:
+        ready = {r[0] for r in con.execute("select game_id from game_ready").fetchall()}
     for gid, gdate, tip, home, away, arena, city in rows:
         fp = gdir / ("%s.json" % gid)
         if {home, away} & exclude:
@@ -537,6 +561,17 @@ def main() -> None:
                 "ap": pts.get(away), "hp": pts.get(home), "np": int(np_),
                 "p": 0,   # 個別ページ無し
             })
+            continue
+        # ★ VPS 版（tools/vps/fetch_hist.py）は材料の揃った試合を `game_ready` に入れる。
+        #   揃っていない試合はページを書かず、索引に p: 0 で載せる（次の回で書く）
+        if not fp.exists() and ready is not None and gid not in ready:
+            sc = con.execute(
+                "select team_abbreviation, sum(pts) from player_game_base "
+                "where game_id = ? group by 1", [gid]).fetchall()
+            pts = {t: int(v) for t, v in sc}
+            index.append({"id": gid, "d": str(gdate)[:10], "a": away, "h": home,
+                          "ap": pts.get(away), "hp": pts.get(home), "np": 4, "p": 0})
+            pending += 1
             continue
         need = a.all or a.game or not fp.exists()
         if need:
@@ -640,7 +675,9 @@ def main() -> None:
     with open(OUT / "games_index.json", "w", encoding="utf-8") as f:
         json.dump({"season": a.season, "games": index}, f,
                   ensure_ascii=False, separators=(",", ":"))
-    npage = len(index) - skipped
+    npage = len(index) - skipped - pending
+    if pending:
+        print("材料待ち %d 試合（索引だけ。ページは次の回で書く）" % pending)
     print("書いた %d / ページあり %d / 除外 %d（%s）%s"
           % (made, npage, skipped, ",".join(sorted(exclude)) or "なし",
              " / 消した %d" % removed if removed else ""))
