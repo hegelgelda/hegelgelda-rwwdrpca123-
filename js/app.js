@@ -2931,7 +2931,8 @@ async function renderWallet(addr) {
 
   view.innerHTML = `
     <p class="sub"><a href="#/wallets">← wallet の一覧</a></p>
-    <h1 class="waddr">${esc(addr)} ${wMarks(r.m, D)}</h1>
+    <h1 class="waddr">${esc(addr)}
+      <button class="wcopy" id="wcopy" title="住所をコピー">コピー</button> ${wMarks(r.m, D)}</h1>
     <p class="sub">${wPM(addr)}・今季 ${r.g} 試合（${wDate(W, r.f)} 〜 ${wDate(W, r.l)}）</p>
     <div class="wkpi">
       <div><b class="${wCls(r.pnl)}">${wUsd(r.pnl, true)}</b><span>損益</span></div>
@@ -3010,11 +3011,13 @@ async function renderWallet(addr) {
     document.getElementById('wgames').innerHTML = `<div class="wrap"><table class="career wtbl">
       <thead><tr>${GC.map(([c, lab, , al]) => `<th class="${al === 'l' ? '' : 'n'} ws ${
         k === c ? 'on' : ''}" data-k="${c}">${lab}${k === c ? (d < 0 ? '▼' : '▲') : ''}</th>`).join('')}
-        <th></th></tr></thead>
+        </tr></thead>
       <tbody>${sorted.map((x) => { const gid = gix[`${x.g.d}_${x.g.a}-${x.g.h}`]; return `<tr>
         <td class="n dim">${esc(x.g.d.slice(5).replace('-', '/'))}</td>
         <td>${gid ? `<a href="#/game/${esc(gid)}">${esc(x.g.a)} @ ${esc(x.g.h)}</a>`
-          : `${esc(x.g.a)} @ ${esc(x.g.h)}`}</td>
+          : `${esc(x.g.a)} @ ${esc(x.g.h)}`}
+          <a class="booklink" href="${BOOKS_URL}/v.html#${encodeURIComponent(x.g.id)}"
+          target="_blank" rel="noopener" title="この試合の板（板のビューアー）">板</a></td>
         <td class="dim">${roleNm[x.role]}</td>
         <td class="n">${posTxt(x.g, x.qt, x.vt)}</td><td class="n">${posTxt(x.g, x.qe, x.ve)}</td>
         <td class="n ${wCls(x.pnl)}">${wUsd(x.pnl, true)}</td>
@@ -3022,8 +3025,7 @@ async function renderWallet(addr) {
         <td class="n ${wCls(x.game)}">${wUsd(x.game, true)}</td>
         <td class="n ${wCls(x.post)}">${wUsd(x.post, true)}</td>
         <td class="n">${wUsdB(x.vol)}</td><td class="n">${wUsdB(x.fee)}</td><td class="n">${x.n}</td>
-        <td><a class="booklink" href="${BOOKS_URL}/v.html#${encodeURIComponent(x.g.id)}"
-          target="_blank" rel="noopener" title="板のビューアー">板</a></td></tr>`; }).join('')}
+        </tr>`; }).join('')}
       </tbody></table></div>`;
     document.querySelectorAll('#wgames th[data-k]').forEach((th) => {
       th.onclick = () => {
@@ -3034,6 +3036,20 @@ async function renderWallet(addr) {
     });
   };
   drawGames();
+
+  /* 住所のコピー。clipboard API が使えない環境（http など）では選択で代える */
+  const cb = document.getElementById('wcopy');
+  cb.onclick = async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(addr); ok = true; } catch (e) {
+      const t = document.createElement('textarea');
+      t.value = addr; document.body.appendChild(t); t.select();
+      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+      t.remove();
+    }
+    cb.textContent = ok ? 'コピーした' : 'コピーできない';
+    setTimeout(() => { cb.textContent = 'コピー'; }, 1500);
+  };
 }
 
 async function route() {

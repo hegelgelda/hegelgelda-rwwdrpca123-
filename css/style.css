@@ -980,3 +980,9 @@ svg.odds .wb { fill: var(--accent); opacity: .8; }
   box-shadow: inset -1px 0 0 var(--line);
 }
 .wstick tbody tr:hover td:first-child { background: var(--hover); }
+.wcopy {
+  font: inherit; font-size: 12px; vertical-align: middle; margin-left: 6px;
+  background: var(--panel); color: var(--accent); border: 1px solid var(--line);
+  border-radius: 6px; padding: 2px 10px; cursor: pointer;
+}
+.wcopy:hover { background: var(--accent-soft); }
