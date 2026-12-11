@@ -14,7 +14,7 @@ const DATA = './public/data1';
 /* public/data1/ の中身のハッシュ。tools/stamp_assets.py が書き換える。
    これが無いと、JSON を作り直しても GitHub Pages の 10 分キャッシュに
    邪魔されて古いデータが使われ続ける（新しい列が抜けて見える） */
-const DATA_V = 'e4ac1654';
+const DATA_V = '2b4e4180';
 const view = document.getElementById('view');
 
 /* ---- 板と odds の図（Cloudflare Pages。C:\polymarket\scripts\book_viz が毎時作って上げる） ----
@@ -2645,10 +2645,367 @@ async function renderProps(day) {
   wireCal(ixMap, PROPS_MONTH, day);
 }
 
+/* ------------------------------------------------------------- wallet
+   板のサイトの約定（td）を wallet ごとに束ねた、NBA moneyline の成績。
+   データは tools/build_wallets.py が public/data1/wallets/ に作る。
+     summary.json  全体の数字・試合の表・日ごとの動向・閾値
+     list.json     全 wallet の一覧（列ごとの配列。住所の順）
+     d/<xx>.json   wallet の詳細（住所の 0x の次の 2 文字で分けてある）
+   ★ 損益の式は板のビューアーの「wallet 別収支」と同じ。 */
+
+let WAL = null;
+async function walData() {
+  if (WAL) return WAL;
+  const [s, l] = await Promise.all([load('wallets/summary'), load('wallets/list')]);
+  const G = s.games.map((r) => Object.fromEntries(s.games_cols.map((c, k) => [c, r[k]])));
+  const rows = l.a.map((a, i) => ({ i, a, g: l.g[i], pnl: l.pnl[i], roi: l.roi[i],
+    wr: l.wr[i], vol: l.vol[i], fee: l.fee[i], mk: l.mk[i], pre: l.pre[i],
+    game: l.game[i], post: l.post[i], pos: l.pos[i], nf: l.nf[i], ms: l.ms[i],
+    vs: l.vs[i], wms: l.wms[i], wvs: l.wvs[i], mp: l.mp[i], vp: l.vp[i],
+    wmp: l.wmp[i], wvp: l.wvp[i], f: l.f[i], l: l.l[i], m: l.m[i] }));
+  WAL = { s, G, rows, byA: Object.fromEntries(rows.map((r) => [r.a, r])) };
+  return WAL;
+}
+const WST = { min: null, mark: 0, q: '', sort: { k: 'pnl', d: -1 }, show: 200 };
+
+const wN0 = (v) => Math.round(v).toLocaleString('en-US');
+const wBig = (v) => {
+  const a = Math.abs(v), s = v < 0 ? '−' : '';
+  if (a >= 1e9) return `${s}${(a / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${s}${(a / 1e6).toFixed(2)}M`;
+  if (a >= 1e4) return `${s}${(a / 1e3).toFixed(1)}k`;
+  return `${s}${wN0(a)}`;
+};
+const wUsd = (v, sign = false) => (v < 0 ? '−' : sign && v > 0 ? '+' : '') + '$' + wN0(Math.abs(v));
+const wUsdB = (v) => (v < 0 ? '−$' : '$') + wBig(Math.abs(v));
+const wPct = (v, d = 1) => `${(v * 100).toFixed(d)}%`;
+const wCls = (v) => (v > 0.005 ? 'wpos' : v < -0.005 ? 'wneg' : '');
+const wShort = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const wPM = (a) => `<a href="https://polymarket.com/profile/${esc(a)}" target="_blank"
+  rel="noopener" title="Polymarket のプロフィール">PM</a>`;
+const wMarks = (m, defs) => defs.marks.filter(([b]) => m & b)
+  .map(([, nm]) => `<span class="wmark">${esc(nm)}</span>`).join('');
+const wDate = (W, gi) => (W.G[gi] ? W.G[gi].d.slice(5).replace('-', '/') : '');
+
+const W_COLS = [
+  ['g', '試合', (r) => r.g],
+  ['pnl', '損益', (r) => wUsd(r.pnl, true), 'pnl'],
+  ['roi', 'ROI', (r) => wPct(r.roi, 2), 'roi'],
+  ['wr', '勝率', (r) => wPct(r.wr, 0)],
+  ['vol', '取引額', (r) => wUsdB(r.vol)],
+  ['fee', '手数料', (r) => wUsdB(r.fee)],
+  ['mk', 'maker', (r) => wPct(r.mk, 0)],
+  ['pre', '試合前', (r) => wUsd(r.pre, true), 'pre'],
+  ['game', '試合中', (r) => wUsd(r.game, true), 'game'],
+  ['post', '試合後', (r) => wUsd(r.post, true), 'post'],
+  ['pos', '決着建玉', (r) => wBig(r.pos)],
+  ['nf', '約定', (r) => wN0(r.nf)],
+  ['ms', '株 平均', (r) => wBig(r.ms)],
+  ['vs', '株 分散', (r) => wBig(r.vs)],
+  ['wms', '株 平均w', (r) => wBig(r.wms)],
+  ['wvs', '株 分散w', (r) => wBig(r.wvs)],
+  ['mp', '価格 平均', (r) => r.mp.toFixed(3)],
+  ['vp', '価格 分散', (r) => r.vp.toFixed(4)],
+  ['wmp', '価格 平均w', (r) => r.wmp.toFixed(3)],
+  ['wvp', '価格 分散w', (r) => r.wvp.toFixed(4)],
+  ['f', '期間', null],
+];
+
+function walTabs(on) {
+  return `<div class="tabs">
+    <button data-go="#/wallets" class="${on === 'list' ? 'on' : ''}">一覧</button>
+    <button data-go="#/wallets/trend" class="${on === 'trend' ? 'on' : ''}">日ごとの動向</button>
+  </div>`;
+}
+function wireTabs() {
+  view.querySelectorAll('.tabs [data-go]').forEach((b) => { b.onclick = () => go(b.dataset.go); });
+}
+
+async function renderWallets() {
+  const W = await walData();
+  const { s } = W, T = s.tot, D = s.defs;
+  if (WST.min === null) WST.min = D.list_min_games;
+  const hist = T.pnl_hist;
+  const hmax = Math.max(1, ...hist.n);
+  const hl = (k) => (k === 0 ? `< ${wUsd(hist.edges[0])}` : k === hist.n.length - 1
+    ? `≥ ${wUsd(hist.edges[k - 1])}` : `${wUsd(hist.edges[k - 1])} 〜`);
+  const bars = hist.n.map((c, k) => `<div class="wbar"><span class="lb">${hl(k)}</span>
+    <span class="bx"><i class="${k < hist.n.length / 2 ? 'neg' : 'pos'}"
+      style="width:${(100 * c / hmax).toFixed(1)}%"></i></span>
+    <span class="c">${wN0(c)}</span></div>`).join('');
+  const markOpts = [[0, 'すべて'], ...D.marks].map(([b, nm]) =>
+    `<option value="${b}" ${WST.mark === b ? 'selected' : ''}>${esc(nm)}${b
+      ? `（${wN0(T.marks[nm] || 0)}）` : ''}</option>`).join('');
+
+  view.innerHTML = `
+    <h1>wallet 別の成績（NBA moneyline）</h1>
+    <p class="sub">板のサイトの約定を wallet ごとに束ねた。今季 <strong>${T.games} 試合</strong>
+      （${esc(T.first)} 〜 ${esc(T.last)}）。損益は決着の払い戻しで評価し、taker の手数料を引いた額。
+      <a href="${BOOKS_URL}/" target="_blank" rel="noopener">板のサイト</a></p>
+    ${walTabs('list')}
+    <div class="wkpi">
+      <div><b>${wN0(T.wallets)}</b><span>wallet（${D.list_min_games} 試合以上 ${wN0(T.by_games[String(D.list_min_games)] || 0)}）</span></div>
+      <div><b>${wN0(T.fills)}</b><span>約定</span></div>
+      <div><b>${wUsdB(T.vol)}</b><span>取引額</span></div>
+      <div><b>${wUsdB(T.fee)}</b><span>手数料（= 全員の損益の合計の −）</span></div>
+      <div><b>${wPct(T.vol_top['10'])} / ${wPct(T.vol_top['100'])} / ${wPct(T.vol_top['1000'])}</b>
+        <span>取引額の上位 10 / 100 / 1000 の占める割合</span></div>
+      <div><b>${wN0(T.maker_only)} / ${wN0(T.taker_only)}</b><span>maker だけ / taker だけの wallet</span></div>
+    </div>
+    <h3>損益の分布（${hist.min_games} 試合以上の wallet）</h3>
+    <div class="whist">${bars}</div>
+    <p class="sub">中央値 ${wUsd(T.pnl_pct['50'] ?? 0, true)}・上位 10% の境 ${
+      wUsd(T.pnl_pct['90'] ?? 0, true)}・下位 10% の境 ${wUsd(T.pnl_pct['10'] ?? 0, true)}</p>
+
+    <h2>一覧</h2>
+    <div class="wctl">
+      <input id="wq" type="search" placeholder="wallet を探す（0x…、全 wallet から）" value="${esc(WST.q)}">
+      <label>試合数 <input id="wmin" type="number" min="1" value="${WST.min}"> 以上</label>
+      <label>印 <select id="wmark">${markOpts}</select></label>
+    </div>
+    <div id="wtab"></div>
+    <p class="sub">印：maker型・taker型は ${D.mark_min_games} 試合以上で、maker の割合（約定の件数）が
+      ${wPct(D.maker_type, 0)} 以上 / ${wPct(D.taker_type, 0)} 以下。大口は取引額の上位 ${D.big_top}。
+      常連は対象の試合の ${wPct(D.regular_share, 0)} 以上に出てくる wallet。取引所は
+      Polymarket の取引所の仕組みの住所。<br>
+      取引額 = 株数 × 買った側の値段。ROI = 損益 ÷ 取引額。勝率 = 損益が 0 より大きい試合の割合。
+      決着建玉 = 決着の時点の持ち高（株）の、試合あたりの平均。株・価格の平均と分散は、その wallet が
+      加わった約定 1 件ごと（w は株数で重み付け）。価格は買った側の値段（0〜1）。</p>`;
+  wireTabs();
+  const draw = () => walTable(W);
+  const q = document.getElementById('wq');
+  q.oninput = () => { WST.q = q.value.trim().toLowerCase(); WST.show = 200; draw(); };
+  document.getElementById('wmin').onchange = (e) => {
+    WST.min = Math.max(1, Number(e.target.value) || 1); WST.show = 200; draw(); };
+  document.getElementById('wmark').onchange = (e) => {
+    WST.mark = Number(e.target.value); WST.show = 200; draw(); };
+  draw();
+}
+
+function walTable(W) {
+  const D = W.s.defs;
+  let rows = W.rows;
+  if (WST.q) rows = rows.filter((r) => r.a.includes(WST.q));
+  else rows = rows.filter((r) => r.g >= WST.min);
+  if (WST.mark) rows = rows.filter((r) => r.m & WST.mark);
+  const { k, d } = WST.sort;
+  rows = rows.slice().sort((x, y) => d * ((x[k] > y[k]) - (x[k] < y[k])) || (x.a < y.a ? -1 : 1));
+  const shown = rows.slice(0, WST.show);
+  const head = W_COLS.map(([key, lab]) => `<th class="n ws ${WST.sort.k === key ? 'on' : ''}"
+    data-k="${key}">${lab}${WST.sort.k === key ? (d < 0 ? '▼' : '▲') : ''}</th>`).join('');
+  const body = shown.map((r, i) => `<tr>
+    <td class="n dim">${i + 1}</td>
+    <td class="wa"><a href="#/wallet/${r.a}" title="${r.a}">${wShort(r.a)}</a>${wMarks(r.m, D)}</td>
+    ${W_COLS.map(([key, , f, c]) => key === 'f'
+      ? `<td class="n dim">${wDate(W, r.f)}–${wDate(W, r.l)}</td>`
+      : `<td class="n ${c ? wCls(r[c]) : ''}">${f(r)}</td>`).join('')}
+    <td>${wPM(r.a)}</td></tr>`).join('');
+  document.getElementById('wtab').innerHTML = `
+    <p class="sub">${wN0(rows.length)} wallet${WST.q ? '（検索は試合数で絞らない）' : ''}。
+      見出しを押すと並べ替え。</p>
+    <div class="wrap"><table class="career wtbl">
+      <thead><tr><th class="n">#</th><th>wallet</th>${head}<th></th></tr></thead>
+      <tbody>${body || `<tr><td colspan="${W_COLS.length + 3}" class="dim">当てはまる wallet が無い</td></tr>`}</tbody>
+    </table></div>
+    ${rows.length > shown.length ? `<button class="morebtn" id="wmore">さらに表示（${
+      wN0(shown.length)} / ${wN0(rows.length)}）</button>` : ''}`;
+  document.querySelectorAll('#wtab th[data-k]').forEach((th) => {
+    th.onclick = () => {
+      const key = th.dataset.k;
+      WST.sort = { k: key, d: WST.sort.k === key ? -WST.sort.d : -1 };
+      walTable(W);
+    };
+  });
+  const more = document.getElementById('wmore');
+  if (more) more.onclick = () => { WST.show += 500; walTable(W); };
+}
+
+/* 線グラフ（累積の損益・日ごとの取引額）。値は日付の順の配列 */
+function walLine(xs, ys, { bars = false, fmt = wUsdB } = {}) {
+  const Wd = 900, H = 260, L = 92, R = 12, Tp = 14, B = 28;
+  if (!ys.length) return '';
+  const lo = bars ? 0 : Math.min(0, ...ys), hi = Math.max(bars ? 1 : 0, ...ys);
+  const span = hi - lo || 1;
+  const X = (i) => L + (ys.length === 1 ? (Wd - L - R) / 2 : i * (Wd - L - R) / (ys.length - 1));
+  const Y = (v) => Tp + (hi - v) * (H - Tp - B) / span;
+  const grid = [hi, (hi + lo) / 2, lo].map((v) => `<line x1="${L}" x2="${Wd - R}"
+    y1="${Y(v)}" y2="${Y(v)}" class="gl"/><text x="${L - 6}" y="${Y(v) + 5}"
+    class="ax" text-anchor="end">${fmt(v)}</text>`).join('');
+  const zero = lo < 0 ? `<line x1="${L}" x2="${Wd - R}" y1="${Y(0)}" y2="${Y(0)}" class="zero"/>` : '';
+  const bw = Math.max(2, (Wd - L - R) / ys.length * 0.7);
+  const marks = bars
+    ? ys.map((v, i) => `<rect x="${X(i) - bw / 2}" y="${Y(v)}" width="${bw}"
+        height="${Math.max(0, Y(0) - Y(v))}" class="wb"><title>${esc(xs[i])} ${fmt(v)}</title></rect>`).join('')
+    : `<polyline class="ln k" points="${ys.map((v, i) => `${X(i)},${Y(v)}`).join(' ')}"/>`;
+  const xl = [0, Math.floor((ys.length - 1) / 2), ys.length - 1]
+    .filter((v, i, a) => a.indexOf(v) === i)
+    .map((i) => `<text x="${X(i)}" y="${H - 6}" class="ax" text-anchor="${
+      i === 0 ? 'start' : i === ys.length - 1 ? 'end' : 'middle'}">${esc(xs[i])}</text>`).join('');
+  return `<svg class="odds" viewBox="0 0 ${Wd} ${H}" role="img">${grid}${zero}${marks}${xl}</svg>`;
+}
+
+async function renderWalletTrend() {
+  const W = await walData();
+  const { s } = W;
+  const days = s.days;
+  const cell = (xs) => xs.slice(0, 3).map(([a, v]) => `<div><a href="#/wallet/${a}"
+    title="${a}">${wShort(a)}</a> <span class="${wCls(v)}">${wUsd(v, true)}</span></div>`).join('');
+  const vmax = Math.max(1, ...days.flatMap((d) => d.big));
+  const heat = s.big.map((a, k) => `<tr>
+    <td class="wa"><a href="#/wallet/${a}" title="${a}">${wShort(a)}</a></td>
+    <td class="n">${wUsdB(W.byA[a] ? W.byA[a].vol : 0)}</td>
+    ${days.map((d) => { const v = d.big[k]; return `<td class="n wh" style="background:rgba(80,210,193,${
+      (0.85 * v / vmax).toFixed(3)})" title="${esc(d.d)} ${wUsd(v)}">${v ? wBig(v) : ''}</td>`; }).join('')}
+  </tr>`).join('');
+  view.innerHTML = `
+    <h1>wallet 別の成績（NBA moneyline）</h1>
+    <p class="sub">今季 ${s.tot.games} 試合・日付は ET の試合日。</p>
+    ${walTabs('trend')}
+    <h2>日ごとの取引額</h2>
+    ${walLine(days.map((d) => d.d.slice(5)), days.map((d) => d.vol), { bars: true })}
+    <h2>大口の wallet の、日ごとの取引額</h2>
+    <p class="sub">取引額の通算の上位 ${s.big.length}。濃いほど多い。</p>
+    <div class="wrap"><table class="career wheat">
+      <thead><tr><th>wallet</th><th class="n">通算</th>${days.map((d) =>
+        `<th class="n">${esc(d.d.slice(5).replace('-', '/'))}</th>`).join('')}</tr></thead>
+      <tbody>${heat}</tbody></table></div>
+    <h2>日ごとの損益の上位・下位</h2>
+    <div class="wrap"><table class="career">
+      <thead><tr><th class="n">日付</th><th class="n">試合</th><th class="n">wallet</th>
+        <th class="n">取引額</th><th>上位 3</th><th>下位 3</th></tr></thead>
+      <tbody>${days.slice().reverse().map((d) => `<tr>
+        <td class="n"><a href="#/d/${esc(d.d)}">${esc(d.d.slice(5).replace('-', '/'))}</a></td>
+        <td class="n">${d.n}</td><td class="n">${wN0(d.w)}</td><td class="n">${wUsdB(d.vol)}</td>
+        <td class="wtop">${cell(d.top)}</td><td class="wtop">${cell(d.bot)}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  wireTabs();
+}
+
+async function renderWallet(addr) {
+  addr = String(addr || '').toLowerCase();
+  const W = await walData();
+  const D = W.s.defs, r = W.byA[addr];
+  if (!r) {
+    view.innerHTML = `<h1>wallet</h1><p class="empty">${esc(addr)} は今季の板のデータに出てこない。</p>
+      <p><a href="#/wallets">一覧へ</a></p>`;
+    return;
+  }
+  const sh = await load(`wallets/d/${addr.slice(2, 4)}`);
+  const det = sh[addr];
+  const gix = Object.fromEntries((await load('games_index')).games.map((g) => [`${g.d}_${g.a}-${g.h}`, g.id]));
+  const rows = det.r.map((x) => ({ g: W.G[x[0]], role: x[1], qt: x[2], vt: x[3], qe: x[4], ve: x[5],
+    pnl: x[6], pre: x[7], game: x[8], post: x[9], vol: x[10], fee: x[11], n: x[12] }));
+  const sideTri = (g, q) => (q > 0 ? g.team0 : q < 0 ? g.team1 : '');
+  const posTxt = (g, q, v) => (q ? `${esc(sideTri(g, q))} ${wBig(Math.abs(q))}
+    <span class="dim">${wUsd(v)}</span>` : '<span class="dim">—</span>');
+
+  /* 累積の損益（試合日ごと） */
+  const byDay = {};
+  rows.forEach((x) => { byDay[x.g.d] = (byDay[x.g.d] || 0) + x.pnl; });
+  const dk = Object.keys(byDay).sort();
+  let c = 0;
+  const cum = dk.map((d) => (c += byDay[d]));
+
+  /* 本命・大穴（決着の時点で持っていた側を、tip の時点の値段で分ける） */
+  const fd = {};
+  const add = (k, x) => { const o = fd[k] || (fd[k] = { n: 0, pnl: 0, w: 0 });
+    o.n++; o.pnl += x.pnl; o.w += x.pnl > 0 ? 1 : 0; };
+  rows.forEach((x) => {
+    const sd = x.qe > 0 ? 0 : x.qe < 0 ? 1 : null;
+    add(sd === null ? '持ち無し' : x.g.fav === null ? '判定不能' : sd === x.g.fav ? '本命側' : '大穴側', x);
+  });
+  /* チーム別。出てくる試合と、その側を持った試合 */
+  const tm = {};
+  const tAdd = (t, k, x) => { const o = tm[t] || (tm[t] = { n: 0, pnl: 0, hn: 0, hp: 0 });
+    if (k) { o.hn++; o.hp += x.pnl; } else { o.n++; o.pnl += x.pnl; } };
+  rows.forEach((x) => {
+    tAdd(x.g.a, false, x); tAdd(x.g.h, false, x);
+    const t = sideTri(x.g, x.qe);
+    if (t) tAdd(t, true, x);
+  });
+  const tmRows = Object.entries(tm).sort((a, b) => b[1].pnl - a[1].pnl);
+  const tsum = det.t.reduce((a, b) => a + b, 0) || 1;
+  const roleNm = { 1: 'maker', 2: 'taker', 3: '両方' };
+  const rowsDesc = rows.slice().sort((a, b) => b.g.tip - a.g.tip);
+
+  view.innerHTML = `
+    <p class="sub"><a href="#/wallets">← wallet の一覧</a></p>
+    <h1 class="waddr">${esc(addr)} ${wMarks(r.m, D)}</h1>
+    <p class="sub">${wPM(addr)}・今季 ${r.g} 試合（${wDate(W, r.f)} 〜 ${wDate(W, r.l)}）</p>
+    <div class="wkpi">
+      <div><b class="${wCls(r.pnl)}">${wUsd(r.pnl, true)}</b><span>損益</span></div>
+      <div><b>${wPct(r.roi, 2)}</b><span>ROI</span></div>
+      <div><b>${wPct(r.wr, 0)}</b><span>勝ち試合率</span></div>
+      <div><b>${wUsdB(r.vol)}</b><span>取引額</span></div>
+      <div><b>${wUsdB(r.fee)}</b><span>手数料</span></div>
+      <div><b>${wPct(r.mk, 0)}</b><span>maker の割合（約定 ${wN0(r.nf)} 件）</span></div>
+    </div>
+    <h2>累積の損益</h2>
+    ${walLine(dk.map((d) => d.slice(5)), cum)}
+    <div class="wgrid">
+      <section><h3>試合前・試合中・試合後</h3>
+        <table class="career"><tbody>
+          ${[['試合前', r.pre], ['試合中', r.game], ['試合後', r.post]].map(([k, v]) =>
+            `<tr><td>${k}</td><td class="n ${wCls(v)}">${wUsd(v, true)}</td></tr>`).join('')}
+        </tbody></table></section>
+      <section><h3>本命・大穴</h3>
+        <table class="career"><thead><tr><th></th><th class="n">試合</th><th class="n">勝ち</th>
+          <th class="n">損益</th></tr></thead><tbody>
+          ${['本命側', '大穴側', '持ち無し', '判定不能'].filter((k) => fd[k]).map((k) => `<tr><td>${k}</td>
+            <td class="n">${fd[k].n}</td><td class="n">${fd[k].w}</td>
+            <td class="n ${wCls(fd[k].pnl)}">${wUsd(fd[k].pnl, true)}</td></tr>`).join('')}
+        </tbody></table>
+        <p class="sub">決着の時点で持っていた側を、tip の時点で 50% を超えていたかで分けた。</p></section>
+      <section><h3>取引の時間帯（取引額）</h3>
+        <div class="whist">${D.timing.map((nm, k) => `<div class="wbar"><span class="lb">${esc(nm)}</span>
+          <span class="bx"><i class="pos" style="width:${(100 * det.t[k] / tsum).toFixed(1)}%"></i></span>
+          <span class="c">${wPct(det.t[k] / tsum, 0)}</span></div>`).join('')}</div></section>
+      <section><h3>1 約定あたり</h3>
+        <table class="career"><thead><tr><th></th><th class="n">平均</th><th class="n">分散</th>
+          <th class="n">平均 w</th><th class="n">分散 w</th></tr></thead><tbody>
+          <tr><td>株数</td><td class="n">${wBig(r.ms)}</td><td class="n">${wBig(r.vs)}</td>
+            <td class="n">${wBig(r.wms)}</td><td class="n">${wBig(r.wvs)}</td></tr>
+          <tr><td>価格</td><td class="n">${r.mp.toFixed(3)}</td><td class="n">${r.vp.toFixed(4)}</td>
+            <td class="n">${r.wmp.toFixed(3)}</td><td class="n">${r.wvp.toFixed(4)}</td></tr>
+        </tbody></table>
+        <p class="sub">w は株数で重み付け。価格は買った側の値段。</p></section>
+    </div>
+    <h2>チーム別</h2>
+    <div class="wrap"><table class="career">
+      <thead><tr><th>チーム</th><th class="n">出た試合</th><th class="n">損益</th>
+        <th class="n">その側を持った試合</th><th class="n">損益</th></tr></thead>
+      <tbody>${tmRows.map(([t, o]) => `<tr><td><a href="#/team/${esc(t)}">${esc(t)}</a></td>
+        <td class="n">${o.n}</td><td class="n ${wCls(o.pnl)}">${wUsd(o.pnl, true)}</td>
+        <td class="n">${o.hn}</td><td class="n ${wCls(o.hp)}">${o.hn ? wUsd(o.hp, true) : ''}</td></tr>`).join('')}
+      </tbody></table></div>
+    <p class="sub">「持った側」は決着の時点の持ち高で決める。</p>
+    <h2>試合ごと</h2>
+    <div class="wrap"><table class="career">
+      <thead><tr><th class="n">日付</th><th>対戦</th><th>役割</th><th class="n">tip の建玉</th>
+        <th class="n">決着の建玉</th><th class="n">損益</th><th class="n">試合前</th><th class="n">試合中</th>
+        <th class="n">試合後</th><th class="n">取引額</th><th class="n">手数料</th><th class="n">約定</th><th></th></tr></thead>
+      <tbody>${rowsDesc.map((x) => { const gid = gix[`${x.g.d}_${x.g.a}-${x.g.h}`]; return `<tr>
+        <td class="n dim">${esc(x.g.d.slice(5).replace('-', '/'))}</td>
+        <td>${gid ? `<a href="#/game/${esc(gid)}">${esc(x.g.a)} @ ${esc(x.g.h)}</a>`
+          : `${esc(x.g.a)} @ ${esc(x.g.h)}`}</td>
+        <td class="dim">${roleNm[x.role]}</td>
+        <td class="n">${posTxt(x.g, x.qt, x.vt)}</td><td class="n">${posTxt(x.g, x.qe, x.ve)}</td>
+        <td class="n ${wCls(x.pnl)}">${wUsd(x.pnl, true)}</td>
+        <td class="n ${wCls(x.pre)}">${wUsd(x.pre, true)}</td>
+        <td class="n ${wCls(x.game)}">${wUsd(x.game, true)}</td>
+        <td class="n ${wCls(x.post)}">${wUsd(x.post, true)}</td>
+        <td class="n">${wUsdB(x.vol)}</td><td class="n">${wUsdB(x.fee)}</td><td class="n">${x.n}</td>
+        <td><a class="booklink" href="${BOOKS_URL}/v.html#${encodeURIComponent(x.g.id)}"
+          target="_blank" rel="noopener" title="板のビューアー">板</a></td></tr>`; }).join('')}
+      </tbody></table></div>
+    <p class="sub">建玉はその時点の持ち高（チーム・株数・評価額）。tip の評価額は tip の直前の約定の値段、
+      決着の評価額は払い戻しで出す。</p>`;
+}
+
 async function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const nav = { schedule: 'on', standings: '', teams: '', players: '',
-                market: '', props: '', notes: '', reports: '' };
+                market: '', wallets: '', props: '', notes: '', reports: '' };
   try {
     view.innerHTML = '<p class="loading">読み込み中…</p>';
     if (parts[0] === 'notes') {
@@ -2657,6 +3014,13 @@ async function route() {
     } else if (parts[0] === 'market') {
       nav.schedule = ''; nav.market = 'on';
       await renderMarket();
+    } else if (parts[0] === 'wallets') {
+      nav.schedule = ''; nav.wallets = 'on';
+      if (parts[1] === 'trend') await renderWalletTrend();
+      else await renderWallets();
+    } else if (parts[0] === 'wallet' && parts[1]) {
+      nav.schedule = ''; nav.wallets = 'on';
+      await renderWallet(parts[1]);
     } else if (parts[0] === 'props') {
       /* #/props はカレンダーだけ。#/props/2026-11-06 でその日の板を出す */
       nav.schedule = ''; nav.props = 'on';

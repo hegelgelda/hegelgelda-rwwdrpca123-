@@ -917,3 +917,54 @@ ul.snaps li { padding: 2px 0; font-variant-numeric: tabular-nums; }
   font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   background: var(--accent-soft); border-radius: 4px; padding: 1px 5px;
 }
+
+/* ---------------------------------------------------------- wallet */
+.wpos { color: var(--accent); }
+.wneg { color: var(--warn); }
+.wmark {
+  display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 999px;
+  font-size: 11px; line-height: 17px; color: var(--fav);
+  border: 1px solid var(--fav); background: var(--fav-soft);
+}
+.wkpi {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px; margin: 12px 0 18px;
+}
+.wkpi > div {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 10px 12px;
+}
+.wkpi b { display: block; font-size: 18px; font-family: var(--mono); }
+.wkpi span { color: var(--muted); font-size: 12px; }
+.whist { margin: 6px 0 10px; font-size: 12px; }
+.wbar { display: grid; grid-template-columns: 120px 1fr 56px; gap: 8px; align-items: center;
+        padding: 2px 0; }
+.wbar .lb { color: var(--muted); text-align: right; font-family: var(--mono); white-space: nowrap; }
+.wbar .bx { background: var(--hover); height: 12px; border-radius: 3px; overflow: hidden; }
+.wbar .bx i { display: block; height: 100%; }
+.wbar .bx i.pos { background: var(--accent); }
+.wbar .bx i.neg { background: var(--warn); }
+.wbar .c { font-family: var(--mono); text-align: right; }
+.wctl { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 8px 0; }
+.wctl input, .wctl select {
+  font: inherit; font-size: 14px; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
+}
+.wctl #wq { flex: 1 1 260px; min-width: 0; }
+.wctl #wmin { width: 70px; }
+.wctl label { color: var(--muted); font-size: 13px; }
+.wtbl th.ws { cursor: pointer; user-select: none; }
+.wtbl th.ws.on { color: var(--accent); }
+td.wa { font-family: var(--mono); }
+.waddr { font-family: var(--mono); font-size: 18px; word-break: break-all; }
+.wgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 24px; }
+.wheat td.wh { font-size: 11px; color: var(--ink); min-width: 44px; }
+td.wtop { font-size: 12px; font-family: var(--mono); }
+svg.odds .wb { fill: var(--accent); opacity: .8; }
+.morebtn {
+  font: inherit; margin: 10px 0; background: var(--panel); color: var(--accent);
+  border: 1px solid var(--line); border-radius: 999px; padding: 6px 16px; cursor: pointer;
+}
+@media (max-width: 560px) {
+  .wbar { grid-template-columns: 96px 1fr 44px; }
+}
