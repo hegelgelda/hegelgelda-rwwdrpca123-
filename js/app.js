@@ -2667,6 +2667,8 @@ async function walData() {
   return WAL;
 }
 const WST = { min: null, mark: 0, q: '', sort: { k: 'pnl', d: -1 }, show: 200 };
+/* wallet の詳細の、試合ごとの表の並び（既定は日付の新しい順） */
+const WGS = { k: 'tip', d: -1 };
 
 const wN0 = (v) => Math.round(v).toLocaleString('en-US');
 const wBig = (v) => {
@@ -2926,7 +2928,6 @@ async function renderWallet(addr) {
   const tmRows = Object.entries(tm).sort((a, b) => b[1].pnl - a[1].pnl);
   const tsum = det.t.reduce((a, b) => a + b, 0) || 1;
   const roleNm = { 1: 'maker', 2: 'taker', 3: '両方' };
-  const rowsDesc = rows.slice().sort((a, b) => b.g.tip - a.g.tip);
 
   view.innerHTML = `
     <p class="sub"><a href="#/wallets">← wallet の一覧</a></p>
@@ -2980,11 +2981,37 @@ async function renderWallet(addr) {
       </tbody></table></div>
     <p class="sub">「持った側」は決着の時点の持ち高で決める。</p>
     <h2>試合ごと</h2>
-    <div class="wrap"><table class="career">
-      <thead><tr><th class="n">日付</th><th>対戦</th><th>役割</th><th class="n">tip の建玉</th>
-        <th class="n">決着の建玉</th><th class="n">損益</th><th class="n">試合前</th><th class="n">試合中</th>
-        <th class="n">試合後</th><th class="n">取引額</th><th class="n">手数料</th><th class="n">約定</th><th></th></tr></thead>
-      <tbody>${rowsDesc.map((x) => { const gid = gix[`${x.g.d}_${x.g.a}-${x.g.h}`]; return `<tr>
+    <div id="wgames"></div>
+    <p class="sub">建玉はその時点の持ち高（チーム・株数・評価額）。tip の評価額は tip の直前の約定の値段、
+      決着の評価額は払い戻しで出す。見出しを押すと並べ替え（建玉は評価額の順）。</p>`;
+
+  /* 試合ごとの表。見出しを押すと降順 → 昇順 */
+  const GC = [
+    ['tip', '日付', (x) => x.g.tip, ''],
+    ['card', '対戦', (x) => `${x.g.a} @ ${x.g.h}`, 'l'],
+    ['role', '役割', (x) => x.role, 'l'],
+    ['vt', 'tip の建玉', (x) => x.vt, ''],
+    ['ve', '決着の建玉', (x) => x.ve, ''],
+    ['pnl', '損益', (x) => x.pnl, ''],
+    ['pre', '試合前', (x) => x.pre, ''],
+    ['game', '試合中', (x) => x.game, ''],
+    ['post', '試合後', (x) => x.post, ''],
+    ['vol', '取引額', (x) => x.vol, ''],
+    ['fee', '手数料', (x) => x.fee, ''],
+    ['n', '約定', (x) => x.n, ''],
+  ];
+  const drawGames = () => {
+    const { k, d } = WGS;
+    const key = (GC.find((c) => c[0] === k) || GC[0])[2];
+    const sorted = rows.slice().sort((x, y) => {
+      const a = key(x), b = key(y);
+      return d * ((a > b) - (a < b)) || y.g.tip - x.g.tip;
+    });
+    document.getElementById('wgames').innerHTML = `<div class="wrap"><table class="career wtbl">
+      <thead><tr>${GC.map(([c, lab, , al]) => `<th class="${al === 'l' ? '' : 'n'} ws ${
+        k === c ? 'on' : ''}" data-k="${c}">${lab}${k === c ? (d < 0 ? '▼' : '▲') : ''}</th>`).join('')}
+        <th></th></tr></thead>
+      <tbody>${sorted.map((x) => { const gid = gix[`${x.g.d}_${x.g.a}-${x.g.h}`]; return `<tr>
         <td class="n dim">${esc(x.g.d.slice(5).replace('-', '/'))}</td>
         <td>${gid ? `<a href="#/game/${esc(gid)}">${esc(x.g.a)} @ ${esc(x.g.h)}</a>`
           : `${esc(x.g.a)} @ ${esc(x.g.h)}`}</td>
@@ -2997,9 +3024,16 @@ async function renderWallet(addr) {
         <td class="n">${wUsdB(x.vol)}</td><td class="n">${wUsdB(x.fee)}</td><td class="n">${x.n}</td>
         <td><a class="booklink" href="${BOOKS_URL}/v.html#${encodeURIComponent(x.g.id)}"
           target="_blank" rel="noopener" title="板のビューアー">板</a></td></tr>`; }).join('')}
-      </tbody></table></div>
-    <p class="sub">建玉はその時点の持ち高（チーム・株数・評価額）。tip の評価額は tip の直前の約定の値段、
-      決着の評価額は払い戻しで出す。</p>`;
+      </tbody></table></div>`;
+    document.querySelectorAll('#wgames th[data-k]').forEach((th) => {
+      th.onclick = () => {
+        const c = th.dataset.k;
+        WGS.k = c; WGS.d = k === c ? -d : -1;
+        drawGames();
+      };
+    });
+  };
+  drawGames();
 }
 
 async function route() {
