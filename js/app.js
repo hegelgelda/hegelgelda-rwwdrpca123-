@@ -2803,7 +2803,7 @@ function walTable(W) {
   document.getElementById('wtab').innerHTML = `
     <p class="sub">${wN0(rows.length)} wallet${WST.q ? '（検索は試合数で絞らない）' : ''}。
       見出しを押すと並べ替え。</p>
-    <div class="wrap"><table class="career wtbl">
+    <div class="wrap wfull"><table class="career wtbl">
       <thead><tr><th class="n">#</th><th>wallet</th>${head}<th></th></tr></thead>
       <tbody>${body || `<tr><td colspan="${W_COLS.length + 3}" class="dim">当てはまる wallet が無い</td></tr>`}</tbody>
     </table></div>
@@ -2865,7 +2865,7 @@ async function renderWalletTrend() {
     ${walLine(days.map((d) => d.d.slice(5)), days.map((d) => d.vol), { bars: true })}
     <h2>大口の wallet の、日ごとの取引額</h2>
     <p class="sub">取引額の通算の上位 ${s.big.length}。濃いほど多い。</p>
-    <div class="wrap"><table class="career wheat">
+    <div class="wrap"><table class="career wheat wstick">
       <thead><tr><th>wallet</th><th class="n">通算</th>${days.map((d) =>
         `<th class="n">${esc(d.d.slice(5).replace('-', '/'))}</th>`).join('')}</tr></thead>
       <tbody>${heat}</tbody></table></div>
@@ -3150,6 +3150,10 @@ function setHeaderHeight() {
     document.documentElement.style.setProperty(
       '--hdr', `${Math.round(h.getBoundingClientRect().height)}px`);
   }
+  /* 画面の幅（スクロールバーを除く）。wallet の一覧の表だけ、本文の幅を越えて
+     画面いっぱいに広げるのに使う。100vw だとスクロールバーの分はみ出す */
+  document.documentElement.style.setProperty(
+    '--vw', `${document.documentElement.clientWidth}px`);
 }
 setHeaderHeight();
 window.addEventListener('resize', setHeaderHeight);

@@ -968,3 +968,15 @@ svg.odds .wb { fill: var(--accent); opacity: .8; }
 @media (max-width: 560px) {
   .wbar { grid-template-columns: 96px 1fr 44px; }
 }
+/* wallet の一覧の表だけ、本文（1040px）を越えて画面の幅いっぱいに出す。
+   --vw は js/app.js の setHeaderHeight が入れる（スクロールバーを除いた幅） */
+.wfull {
+  width: calc(var(--vw, 100vw) - 32px);
+  margin-left: calc(50% - var(--vw, 100vw) / 2 + 16px);
+}
+/* 横に送っても wallet の欄は左に残す */
+.wstick th:first-child, .wstick td:first-child {
+  position: sticky; left: 0; z-index: 1; background: var(--bg);
+  box-shadow: inset -1px 0 0 var(--line);
+}
+.wstick tbody tr:hover td:first-child { background: var(--hover); }
