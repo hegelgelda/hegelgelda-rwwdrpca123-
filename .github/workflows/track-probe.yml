@@ -1,0 +1,44 @@
+name: track-probe
+# 試し：GitHub のランナーから Polymarket の公開 API に届くかだけを見る。
+# 封印より前の期間（2026-10）だけを引き、状態の番号と行の数だけを出す。何も保存しない。
+on:
+  push:
+    branches: [claude/intelligent-heisenberg-n8mr5w]
+    paths: [.github/workflows/track-probe.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: probe
+        run: |
+          python3 - <<'PY'
+          import json, time, urllib.request, urllib.error
+          W = "0x2c335066fe58fe9237c3d3dc7b275c2a034a0563"
+          D = "https://data-api.polymarket.com/v2"
+          G = "https://gamma-api.polymarket.com"
+          urls = [
+            ("trades", f"{D}/trades?user={W}&start=1793180000&end=1793300000&limit=1000"),
+            ("trades_taker", f"{D}/trades?user={W}&start=1793180000&end=1793300000&taker_only=true&limit=1000"),
+            ("positions", f"{D}/positions?user={W}&status=CLOSED&start=1793180000&end=1793600000&limit=500"),
+            ("activity_rebate", f"{D}/activity?user={W}&type=TAKER_REBATE&start=1792000000&end=1793600000&limit=100"),
+            ("leaderboard", f"{D}/leaderboard?category=sports&time_period=week&sort_by=pnl&limit=1000"),
+            ("user_pnl", f"{D}/user-pnl?user={W}&interval=1m&fidelity=1d"),
+            ("gamma_sports", f"{G}/sports"),
+          ]
+          for name, u in urls:
+              t = time.time()
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "track-probe"}), timeout=30) as r:
+                      b = json.loads(r.read()); st = r.status
+                  d = b.get("data") if isinstance(b, dict) else b
+                  n = len(d) if isinstance(d, list) else (len(d.get("points", [])) if isinstance(d, dict) else -1)
+                  print(f"{name}: {st} rows={n} {time.time()-t:.2f}s")
+              except urllib.error.HTTPError as e:
+                  print(f"{name}: HTTP {e.code} {time.time()-t:.2f}s")
+              except Exception as e:
+                  print(f"{name}: ERR {type(e).__name__} {time.time()-t:.2f}s")
+              time.sleep(1.1)
+          PY
