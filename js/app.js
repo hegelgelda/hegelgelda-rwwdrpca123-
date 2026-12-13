@@ -3058,7 +3058,7 @@ async function renderWallet(addr) {
      本体の DATA_V（stamp_assets.py）には入らないので、本体のリポジトリを触らずに更新できる。
    ★ 同じ github.io の下なら同じ origin なので CORS は要らない。
    試作では public/track_mock/（作り物）を読む */
-const TRACK_URL = './public/track_mock';
+const TRACK_URL = '/nba-wallet-track/site';   // 別リポジトリ hegelgelda/nba-wallet-track の Pages（同じ github.io なので CORS は要らない）
 const TRK = { m: null, c: {} };
 async function trk(name) {
   if (!TRK.m) {
