@@ -3146,6 +3146,7 @@ async function renderTrackList() {
   document.getElementById('trm').onchange = (e) => { TST.rm = e.target.checked; draw(); };
   draw(); wireTabs();
 }
+const TMS = { wk: null, cat: '', k: 'vol', d: -1 };
 async function renderTrackWallet(a) {
   if (!/^0x[0-9a-f]{40}$/.test(a)) { view.innerHTML = '<p class="err">アドレスが不正。</p>'; return; }
   const m = await trk('manifest');
@@ -3187,6 +3188,16 @@ async function renderTrackWallet(a) {
       <tbody>${cats.map((c) => `<tr><td class="wa">${trkCat(c)}</td>${W.map((w) => { const v = w.cats[c] || 0;
         return `<td class="n wh" style="background:rgba(80,210,193,${(0.85 * v / cmax).toFixed(3)})">${v ? wBig(v) : ''}</td>`; }).join('')}</tr>`).join('')}
       </tbody></table></div>
+    <h3 id="tmkt">市場ごとの表</h3>
+    <p class="sub">その週に約定か決着があった市場。NBA・NCAAB の 2026-11-27 12:00 UTC 以降の試合と NCAA の市場は、
+      保存する前に捨ててあるので出ない。valid の行は、wallet から作った仮説の確かめには使わない。列の名前を押すと並べ替え。</p>
+    <div class="wctl">
+      <label>週 <select id="tmw">${W.slice().reverse().map((w) => `<option value="${w.week}" ${w.week === TMS.wk ? 'selected' : ''}>${
+        trkMd(w.week)}（${wN0(w.n)} 約定）</option>`).join('')}</select></label>
+      <label>分野 <select id="tmc"><option value="">すべて</option>${cats.map((c) =>
+        `<option value="${esc(c)}" ${TMS.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    </div>
+    <div class="wrap" id="tmtab"><p class="loading">読み込み中…</p></div>
     <h3>Polymarket の数字（${esc(d.lb_asof)} の週の写し）</h3>
     <p class="sub">Polymarket が作った合計をそのまま並べた。user-pnl は同じ持ち主の wallet を合算することがあるので参考。</p>
     <div class="wrap"><table class="career">
@@ -3196,6 +3207,35 @@ async function renderTrackWallet(a) {
       </tbody></table></div>
     <h3>累計の損益（user-pnl）</h3>
     ${walLine(d.pm_pnl.map((p) => p[0].slice(5)), d.pm_pnl.map((p) => p[1]))}`;
+  if (!W.some((w) => w.week === TMS.wk)) TMS.wk = (W.slice().reverse().find((w) => w.n) || W[W.length - 1]).week;
+  document.getElementById('tmw').value = TMS.wk;
+  const drawM = async () => {
+    const box = document.getElementById('tmtab');
+    let M;
+    try { M = await trk(`w/${a}/${TMS.wk}`); } catch (e) { box.innerHTML = '<p class="dim">この週の表が無い。</p>'; return; }
+    const rows = M.rows.filter((r) => !TMS.cat || r.cat === TMS.cat)
+      .sort((x, y) => TMS.d * (((x[TMS.k] ?? -1e18) > (y[TMS.k] ?? -1e18)) - ((x[TMS.k] ?? -1e18) < (y[TMS.k] ?? -1e18))));
+    const th = (k, lab, cls = 'n') => `<th class="${cls} ws ${TMS.k === k ? 'on' : ''}" data-k="${k}">${lab}${
+      TMS.k === k ? (TMS.d < 0 ? ' ▼' : ' ▲') : ''}</th>`;
+    box.innerHTML = `<table class="career wtbl tmkt">
+      <thead><tr>${th('t', '市場', '')}${th('cat', '分野', '')}<th>印</th>${th('st', '試合の開始')}${th('vol', '取引額')}${th('n', '約定')}
+        ${th('mk', 'maker')}${th('buy', '買い')}${th('sell', '売り')}${th('rpnl', '確定損益')}${th('fees', '手数料')}<th>状態</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td class="tt" title="${esc(r.c)}">${esc(r.t)}</td><td>${trkCat(r.cat)}</td>
+        <td>${r.mark === 'valid' ? '<span class="tflag">valid</span>' : ''}</td>
+        <td class="n dim">${r.st ? esc(r.st.slice(5, 16).replace('T', ' ')) : '—'}</td>
+        <td class="n">${wUsdB(r.vol)}</td><td class="n">${wN0(r.n)}</td><td class="n">${wPct(r.mk, 0)}</td>
+        <td class="n">${wUsdB(r.buy)}</td><td class="n">${wUsdB(r.sell)}</td>
+        <td class="n ${r.rpnl == null ? '' : wCls(r.rpnl)}">${r.rpnl == null ? '—' : wUsd(r.rpnl, true)}</td>
+        <td class="n">${wUsd(r.fees)}</td><td class="dim">${r.status === 'closed' ? '決着' : '未決着'}</td></tr>`).join('')
+        || '<tr><td colspan="12" class="dim">当てはまる市場が無い</td></tr>'}</tbody></table>
+      <p class="sub">${wN0(rows.length)} 市場（試合の開始は UTC）。</p>`;
+    box.querySelectorAll('th[data-k]').forEach((h) => {
+      h.onclick = () => { if (TMS.k === h.dataset.k) TMS.d = -TMS.d; else { TMS.k = h.dataset.k; TMS.d = -1; } drawM(); };
+    });
+  };
+  document.getElementById('tmw').onchange = (e) => { TMS.wk = e.target.value; drawM(); };
+  document.getElementById('tmc').onchange = (e) => { TMS.cat = e.target.value; drawM(); };
+  drawM();
   document.getElementById('tcopy').onclick = async (e) => {
     try { await navigator.clipboard.writeText(a); e.target.textContent = 'コピーした'; } catch (er) { e.target.textContent = '失敗'; }
   };
@@ -3214,6 +3254,8 @@ async function renderTrackLedger() {
   const tb = (head, rows) => `<div class="wrap"><table class="career"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
     <tbody>${rows.join('') || `<tr><td colspan="${head.length}" class="dim">無し</td></tr>`}</tbody></table></div>`;
   view.innerHTML = `${trkHead(m, 'led')}
+    <h3>この追跡の決まり</h3>
+    ${tb(['日', '決まり'], (L.rules || []).map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.text)}</td></tr>`))}
     <h3>今回の検査</h3>
     ${tb(['項目', '結果', '中身'], m.checks.map((c) => `<tr><td>${esc(c.name)}</td>
       <td class="${c.ok ? 'wpos' : 'wneg'}">${c.ok ? '通過' : '落ちた'}</td><td>${esc(c.detail)}</td></tr>`))}

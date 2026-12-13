@@ -62,6 +62,23 @@ def main():
                   "weeks": weeks, "lb_asof": WEEKS[-1], "lb": lb, "pm_pnl": pnl,
                   "pm_stats": {"trades": R.randint(1000, 900000), "join_date": "2024-0" + str(R.randint(1, 9)) + "-01"}}
         (OUT / "w" / f"{a}.json").write_text(json.dumps(detail, ensure_ascii=False, separators=(",", ":")))
+        # 市場ごとの表（wallet × 週で 1 ファイル）。封印・hold を捨てた後の行だけ、という前提の作り物
+        (OUT / "w" / a).mkdir()
+        for w in weeks:
+            rows = []
+            for c, v in w["cats"].items():
+                for j in range(R.randint(1, 8)):
+                    vol = round(v * R.uniform(.05, .4), 2); n = max(1, int(vol / max(5, w["avg"] or 5)))
+                    game = c.startswith("sports:") and R.random() > .3
+                    st = (dt.datetime.fromisoformat(w["week"]) + dt.timedelta(days=R.randint(0, 6), hours=R.choice([0, 1, 23]))).isoformat() + "Z" if game else None
+                    mark = "valid" if c == "sports:nba" and game and w["week"] in WEEKS[3:6] else "open"
+                    buy = round(vol * R.uniform(.3, 1), 2); closed = R.random() > .25
+                    rows.append({"c": "0x" + hashlib.sha1(f"{a}{w['week']}{c}{j}".encode()).hexdigest()[:8],
+                                 "t": f"（作り物）{c.split(':')[-1]} の市場 {j + 1}", "cat": c, "mark": mark, "st": st,
+                                 "n": n, "vol": vol, "mk": round(R.uniform(0, 1), 2), "buy": buy, "sell": round(vol - buy, 2),
+                                 "rpnl": round(vol * R.gauss(0, .1), 2) if closed else None,
+                                 "fees": round(vol * R.uniform(0, .01), 2), "status": "closed" if closed else "open"})
+            (OUT / "w" / a / f"{w['week']}.json").write_text(json.dumps({"week": w["week"], "rows": rows}, ensure_ascii=False, separators=(",", ":")))
         cats_w = last["cats"]
         wallets.append({"a": a, "status": status, "vol_w": last["vol"], "vol_all": round(sum(x["vol"] for x in weeks), 2),
                         "n_w": last["n"], "maker": last["maker"], "rpnl_w": last["rpnl"],
@@ -82,6 +99,9 @@ def main():
                   "calls": R.randint(2500, 5000), "rows": R.randint(200000, 900000), "dropped": {"sealed": R.randint(0, 9000), "hold": R.randint(0, 3000), "unlinked": R.randint(0, 50)},
                   "checks": "ok", "minutes": R.randint(50, 95)} for wk in WEEKS],
         "openings": [],
+        "rules": [{"date": "2026-12-13", "text": "この追跡の wallet・仮説は NBA の封印の期間（2026-11-27 12:00 UTC 以降）では確かめない"},
+                  {"date": "2026-12-13", "text": "Polymarket の合計（leaderboard の全分野・user-pnl・user-stats・還元）は残して出す"},
+                  {"date": "2026-12-13", "text": "市場ごとのデータは sealed・hold・unlinked を捨ててから、wallet の個別のページに市場ごとの表として出す"}],
         "hypotheses": [{"id": "H0", "date": "2026-12-13", "text": "（作り物）要注意の一覧を確定した", "cat": "-"},
                        {"id": "H1", "date": "2026-12-20", "text": "（作り物）maker の割合が高い wallet は試合中に寄せる", "cat": "sports:nba"}],
         "watch_changes": [{"date": "2026-12-06", "a": addr(7), "action": "removed", "reason": "（作り物）"},

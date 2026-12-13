@@ -995,3 +995,4 @@ svg.odds .wb { fill: var(--accent); opacity: .8; }
 .trep { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 12px; }
 .trep .tbody { font-size: 14px; line-height: 1.7; }
 h2.wtitle code { font-size: 14px; word-break: break-all; }
+table.tmkt td.tt { max-width: 340px; white-space: normal; }
