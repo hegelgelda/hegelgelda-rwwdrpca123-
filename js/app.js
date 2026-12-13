@@ -3081,7 +3081,7 @@ function trkHead(m, on) {
   const ok = m.checks.every((c) => c.ok);
   return `<h1>wallet 追跡（要注意 ${m.wallets.active} 件）</h1>
     ${m.mock ? '<p class="err">試作：数字もアドレスも作り物。本物のデータではない。</p>' : ''}
-    <p class="sub">週は月曜はじまり（UTC）。範囲 ${esc(m.range.start)} 〜 ${esc(m.range.end)}・
+    <p class="sub">週は米国東部の月曜 00:00 はじまり。範囲 ${esc(m.range.start)} 〜 ${esc(m.range.end)}・
       収集 ${esc(m.run_id)}・作成 ${esc(m.generated_at.slice(0, 16).replace('T', ' '))} UTC・
       検査 <strong class="${ok ? 'wpos' : 'wneg'}">${ok ? 'すべて通過' : '落ちた項目あり'}</strong>。
       NBA・NCAAB の 2026-11-27 12:00 UTC 以降の試合と NCAA は入っていない。</p>
