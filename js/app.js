@@ -3052,10 +3052,242 @@ async function renderWallet(addr) {
   };
 }
 
+/* ----------------------------------------------------------- wallet 追跡（要注意 wallet の週次）
+   データは本体とは別の置き場（データ用リポジトリの Pages）から読む。
+   ★ manifest.json だけをキャッシュなしで読み、ほかの JSON は manifest の v を付けて読む。
+     本体の DATA_V（stamp_assets.py）には入らないので、本体のリポジトリを触らずに更新できる。
+   ★ 同じ github.io の下なら同じ origin なので CORS は要らない。
+   試作では public/track_mock/（作り物）を読む */
+const TRACK_URL = '/nba-wallet-track/site';   // 別リポジトリ hegelgelda/nba-wallet-track の Pages（同じ github.io なので CORS は要らない）
+const TRK = { m: null, c: {} };
+async function trk(name) {
+  if (!TRK.m) {
+    const res = await fetch(`${TRACK_URL}/manifest.json`, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`追跡の manifest が読めない (${res.status})`);
+    TRK.m = await res.json();
+  }
+  if (name === 'manifest') return TRK.m;
+  if (!TRK.c[name]) {
+    const res = await fetch(`${TRACK_URL}/${name}.json?v=${TRK.m.v}`);
+    if (!res.ok) throw new Error(`${name}.json が読めない (${res.status})`);
+    TRK.c[name] = await res.json();
+  }
+  return TRK.c[name];
+}
+const TRK_FLAG = { idle: '止まった', back: '戻った', cat: '分野', size: '大きさ', maker: 'maker' };
+const trkMd = (w) => w.slice(5).replace('-', '/');
+const trkCat = (c) => esc(c || '—').replace(/^sports:/, '<span class="dim">sports:</span>');
+function trkHead(m, on) {
+  const ok = m.checks.every((c) => c.ok);
+  return `<h1>wallet 追跡（要注意 ${m.wallets.active} 件）</h1>
+    ${m.mock ? '<p class="err">試作：数字もアドレスも作り物。本物のデータではない。</p>' : ''}
+    <p class="sub">週は米国東部の月曜 00:00 はじまり。範囲 ${esc(m.range.start)} 〜 ${esc(m.range.end)}・
+      収集 ${esc(m.run_id)}・作成 ${esc(m.generated_at.slice(0, 16).replace('T', ' '))} UTC・
+      検査 <strong class="${ok ? 'wpos' : 'wneg'}">${ok ? 'すべて通過' : '落ちた項目あり'}</strong>。
+      NBA・NCAAB の 2026-11-27 12:00 UTC 以降の試合と NCAA は入っていない。</p>
+    <div class="tabs">
+      <button data-go="#/track" class="${on === 'ov' ? 'on' : ''}">概要</button>
+      <button data-go="#/track/list" class="${on === 'list' ? 'on' : ''}">要注意の一覧</button>
+      <button data-go="#/track/reports" class="${on === 'rep' ? 'on' : ''}">報告</button>
+      <button data-go="#/track/ledger" class="${on === 'led' ? 'on' : ''}">台帳</button>
+    </div>`;
+}
+async function renderTrack() {
+  const [m, o] = await Promise.all([trk('manifest'), trk('overview')]);
+  const tot = o.weeks.map((_, k) => o.cats.reduce((s, c) => s + o.vol[c][k], 0));
+  const vmax = Math.max(1, ...o.cats.flatMap((c) => o.vol[c]));
+  const cats = o.cats.slice().sort((a, b) => o.vol[b].reduce((s, v) => s + v, 0) - o.vol[a].reduce((s, v) => s + v, 0));
+  view.innerHTML = `${trkHead(m, 'ov')}
+    <h2>週ごとの取引額（要注意の全体）</h2>
+    ${walLine(o.weeks.map(trkMd), tot, { bars: true })}
+    <h2>分野 × 週の取引額</h2>
+    <p class="sub">濃いほど多い。下の段は、その週に動いた wallet の数。</p>
+    <div class="wrap"><table class="career wheat wstick">
+      <thead><tr><th>分野</th>${o.weeks.map((w) => `<th class="n">${trkMd(w)}</th>`).join('')}</tr></thead>
+      <tbody>${cats.map((c) => `<tr><td class="wa">${trkCat(c)}</td>${o.vol[c].map((v, k) =>
+        `<td class="n wh" style="background:rgba(80,210,193,${(0.85 * v / vmax).toFixed(3)})"
+          title="${esc(c)} ${o.weeks[k]} ${wUsd(v)}・${o.active[c][k]} wallet">${v ? wBig(v) : ''}</td>`).join('')}</tr>`).join('')}
+      <tr><td class="wa dim">動いた wallet</td>${o.active_total.map((n) => `<td class="n dim">${n}</td>`).join('')}</tr>
+      </tbody></table></div>`;
+  wireTabs();
+}
+const TRK_COLS = [
+  ['vol_w', '今週の取引額', (r) => wUsdB(r.vol_w)], ['vol_all', '累計', (r) => wUsdB(r.vol_all)],
+  ['n_w', '約定', (r) => wN0(r.n_w)], ['maker', 'maker', (r) => (r.maker == null ? '—' : wPct(r.maker, 0))],
+  ['rpnl_w', '今週の確定損益', (r) => wUsd(r.rpnl_w, true), 'rpnl_w'],
+  ['rpnl_all', '累計の確定損益', (r) => wUsd(r.rpnl_all, true), 'rpnl_all'],
+  ['reb_w', '今週の還元', (r) => wUsd(r.reb_w)]];
+const TST = { k: 'vol_w', d: -1, rm: false };
+async function renderTrackList() {
+  const [m, L] = await Promise.all([trk('manifest'), trk('watch')]);
+  const draw = () => {
+    const rows = L.rows.filter((r) => TST.rm || r.status === 'active')
+      .sort((a, b) => TST.d * (((a[TST.k] ?? -1e18) > (b[TST.k] ?? -1e18)) - ((a[TST.k] ?? -1e18) < (b[TST.k] ?? -1e18))));
+    const smax = Math.max(1, ...rows.flatMap((r) => r.spark));
+    const spark = (xs) => `<span class="tspark">${xs.map((v) => `<i style="height:${(100 * v / smax).toFixed(0)}%"></i>`).join('')}</span>`;
+    document.getElementById('tlist').innerHTML = `<table class="career wtbl">
+      <thead><tr><th>wallet</th>${TRK_COLS.map(([k, lab]) => `<th class="n ws ${TST.k === k ? 'on' : ''}" data-k="${k}">${lab}${
+        TST.k === k ? (TST.d < 0 ? ' ▼' : ' ▲') : ''}</th>`).join('')}<th>8 週</th><th>今週の主な分野</th><th>変化の印</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr class="${r.status === 'active' ? '' : 'dim'}">
+        <td class="wa"><a href="#/track/w/${r.a}" title="${r.a}">${wShort(r.a)}</a>${r.status === 'active' ? '' : ' <span class="dim">外した</span>'}</td>
+        ${TRK_COLS.map(([k, , f, c]) => `<td class="n ${c ? wCls(r[c]) : ''}">${f(r)}</td>`).join('')}
+        <td>${spark(r.spark)}</td><td>${trkCat(r.top)}</td>
+        <td>${r.flags.map(([k, t]) => `<span class="tflag" title="${esc(t)}">${TRK_FLAG[k] || esc(k)}</span>`).join('')}</td></tr>`).join('')}
+      </tbody></table>`;
+    document.querySelectorAll('#tlist th[data-k]').forEach((th) => {
+      th.onclick = () => { if (TST.k === th.dataset.k) TST.d = -TST.d; else { TST.k = th.dataset.k; TST.d = -1; } draw(); };
+    });
+  };
+  view.innerHTML = `${trkHead(m, 'list')}
+    <p class="sub">今週 = ${esc(L.week)} の週。確定損益は Polymarket の positions の realized_pnl を決着の週で数えた額（手数料込み）。
+      変化の印は前の 4 週と比べた。列の名前を押すと並べ替え。</p>
+    <label class="sub"><input type="checkbox" id="trm" ${TST.rm ? 'checked' : ''}> 外した wallet も出す</label>
+    <div class="wrap wfull" id="tlist"></div>`;
+  document.getElementById('trm').onchange = (e) => { TST.rm = e.target.checked; draw(); };
+  draw(); wireTabs();
+}
+const TMS = { wk: null, cat: '', k: 'vol', d: -1 };
+async function renderTrackWallet(a) {
+  if (!/^0x[0-9a-f]{40}$/.test(a)) { view.innerHTML = '<p class="err">アドレスが不正。</p>'; return; }
+  const m = await trk('manifest');
+  let d;
+  try { d = await trk(`w/${a}`); } catch (e) {
+    view.innerHTML = `${trkHead(m, 'list')}<p class="err">この wallet は要注意の一覧に無い。</p>`; wireTabs(); return;
+  }
+  const W = d.weeks;
+  const cats = [...new Set(W.flatMap((w) => Object.keys(w.cats)))]
+    .sort((x, y) => W.reduce((s, w) => s + (w.cats[y] || 0), 0) - W.reduce((s, w) => s + (w.cats[x] || 0), 0));
+  const cmax = Math.max(1, ...W.flatMap((w) => Object.values(w.cats)));
+  const lbc = [...new Set(d.lb.map((x) => x.cat))];
+  view.innerHTML = `${trkHead(m, 'list')}
+    <h2 class="wtitle"><code>${esc(a)}</code>
+      <button class="wcopy" id="tcopy" title="アドレスをコピー">コピー</button> ${wPM(a)}</h2>
+    <p class="sub">状態 ${d.status === 'active' ? '追跡中' : `外した（${esc(d.removed_on || '')}）`}・登録 ${esc(d.registered_on)}。
+      表示名は使わない（アドレスだけで扱う）。</p>
+    <h3>週ごとの取引額</h3>
+    ${walLine(W.map((w) => trkMd(w.week)), W.map((w) => w.vol), { bars: true })}
+    <h3>週ごとの記録</h3>
+    <div class="wrap"><table class="career">
+      <thead><tr><th class="n">週</th><th class="n">取引額</th><th class="n">約定</th><th class="n">市場</th>
+        <th class="n">1 約定</th><th class="n">maker（件・額）</th><th class="n">確定損益</th><th class="n">手数料</th>
+        <th class="n">未決着の費用</th><th class="n">試合前・中・後</th><th class="n">還元</th><th class="n">うち valid</th></tr></thead>
+      <tbody>${W.slice().reverse().map((w) => `<tr>
+        <td class="n">${trkMd(w.week)}</td><td class="n">${wUsdB(w.vol)}</td><td class="n">${wN0(w.n)}</td>
+        <td class="n">${wN0(w.mkts)}</td><td class="n">${w.n ? wUsd(w.avg) : '—'}</td>
+        <td class="n">${w.maker == null ? '—' : `${wPct(w.maker, 0)}・${wPct(w.maker_usd, 0)}`}</td>
+        <td class="n ${wCls(w.rpnl)}">${wUsd(w.rpnl, true)}</td><td class="n">${wUsd(w.fees)}</td>
+        <td class="n">${w.open_cost == null ? '—' : wUsdB(w.open_cost)}</td>
+        <td class="n">${w.ph ? `${wPct(w.ph.pre, 0)}・${wPct(w.ph.in, 0)}・${wPct(w.ph.post, 0)}` : '—'}</td>
+        <td class="n">${wUsd(w.reb)}</td><td class="n dim">${w.valid_vol ? wUsdB(w.valid_vol) : ''}</td></tr>`).join('')}
+      </tbody></table></div>
+    <p class="sub">valid = NBA の 2026-11-11 〜 11-27 12:00 の試合（集計に入れるが、wallet から作った仮説の確かめには使わない）。
+      試合前・中・後は、開始と終わりの時刻が分かる試合の市場だけで割った。</p>
+    <h3>分野 × 週</h3>
+    <div class="wrap"><table class="career wheat wstick">
+      <thead><tr><th>分野</th>${W.map((w) => `<th class="n">${trkMd(w.week)}</th>`).join('')}</tr></thead>
+      <tbody>${cats.map((c) => `<tr><td class="wa">${trkCat(c)}</td>${W.map((w) => { const v = w.cats[c] || 0;
+        return `<td class="n wh" style="background:rgba(80,210,193,${(0.85 * v / cmax).toFixed(3)})">${v ? wBig(v) : ''}</td>`; }).join('')}</tr>`).join('')}
+      </tbody></table></div>
+    <h3 id="tmkt">市場ごとの表</h3>
+    <p class="sub">その週に約定か決着があった市場。NBA・NCAAB の 2026-11-27 12:00 UTC 以降の試合と NCAA の市場は、
+      保存する前に捨ててあるので出ない。valid の行は、wallet から作った仮説の確かめには使わない。列の名前を押すと並べ替え。</p>
+    <div class="wctl">
+      <label>週 <select id="tmw">${W.slice().reverse().map((w) => `<option value="${w.week}" ${w.week === TMS.wk ? 'selected' : ''}>${
+        trkMd(w.week)}（${wN0(w.n)} 約定）</option>`).join('')}</select></label>
+      <label>分野 <select id="tmc"><option value="">すべて</option>${cats.map((c) =>
+        `<option value="${esc(c)}" ${TMS.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    </div>
+    <div class="wrap" id="tmtab"><p class="loading">読み込み中…</p></div>
+    <h3>Polymarket の数字（${esc(d.lb_asof)} の週の写し）</h3>
+    <p class="sub">Polymarket が作った合計をそのまま並べた。user-pnl は同じ持ち主の wallet を合算することがあるので参考。</p>
+    <div class="wrap"><table class="career">
+      <thead><tr><th>分野</th><th class="n">期間</th><th class="n">PnL</th><th class="n">PnL の順位</th><th class="n">出来高の順位</th></tr></thead>
+      <tbody>${lbc.flatMap((c) => d.lb.filter((x) => x.cat === c).map((x) => `<tr><td>${esc(c)}</td><td class="n">${esc(x.period)}</td>
+        <td class="n ${wCls(x.pnl || 0)}">${x.pnl == null ? '—' : wUsd(x.pnl, true)}</td>
+        <td class="n">${x.rank_pnl == null ? '—' : wN0(x.rank_pnl)}</td><td class="n">${x.rank_vol == null ? '—' : wN0(x.rank_vol)}</td></tr>`)).join('')}
+      </tbody></table></div>
+    <h3>累計の損益（user-pnl）</h3>
+    ${walLine(d.pm_pnl.map((p) => p[0].slice(5)), d.pm_pnl.map((p) => p[1]))}`;
+  if (!W.some((w) => w.week === TMS.wk)) TMS.wk = (W.slice().reverse().find((w) => w.n) || W[W.length - 1]).week;
+  document.getElementById('tmw').value = TMS.wk;
+  const drawM = async () => {
+    const box = document.getElementById('tmtab');
+    let M, D;
+    try { [M, D] = await Promise.all([trk(`w/${a}/${TMS.wk}`), trk(`m/${TMS.wk}`)]); } catch (e) {
+      box.innerHTML = '<p class="dim">この週の表が無い。</p>'; return; }
+    /* 市場の名前・分野・印・開始は週ごとの共通の表（m/<週>.json）にあり、wallet の行は番号 i で引く */
+    const rows = M.rows.map((r) => { const m = D.markets[r.i] || {};
+      return { ...r, c: m.c, t: m.t || m.slug || m.c, cat: m.cat, mark: m.mark, st: m.st,
+        mk: r.n ? (r.mk_n || 0) / r.n : 0, buy: r.buy || 0, sell: r.sell || 0, vol: r.vol || 0, fees: r.fees || 0,
+        rpnl: r.closed || r.rpnl ? (r.rpnl || 0) : null, status: r.closed ? 'closed' : 'open' }; })
+      .filter((r) => !TMS.cat || r.cat === TMS.cat)
+      .sort((x, y) => TMS.d * (((x[TMS.k] ?? -1e18) > (y[TMS.k] ?? -1e18)) - ((x[TMS.k] ?? -1e18) < (y[TMS.k] ?? -1e18))));
+    const th = (k, lab, cls = 'n') => `<th class="${cls} ws ${TMS.k === k ? 'on' : ''}" data-k="${k}">${lab}${
+      TMS.k === k ? (TMS.d < 0 ? ' ▼' : ' ▲') : ''}</th>`;
+    box.innerHTML = `<table class="career wtbl tmkt">
+      <thead><tr>${th('t', '市場', '')}${th('cat', '分野', '')}<th>印</th>${th('st', '試合の開始')}${th('vol', '取引額')}${th('n', '約定')}
+        ${th('mk', 'maker')}${th('buy', '買い')}${th('sell', '売り')}${th('rpnl', '確定損益')}${th('fees', '手数料')}<th>状態</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td class="tt" title="${esc(r.c)}">${esc(r.t)}</td><td>${trkCat(r.cat)}</td>
+        <td>${r.mark === 'valid' ? '<span class="tflag">valid</span>' : ''}</td>
+        <td class="n dim">${r.st ? esc(new Date(r.st * 1000).toISOString().slice(5, 16).replace('T', ' ')) : '—'}</td>
+        <td class="n">${wUsdB(r.vol)}</td><td class="n">${wN0(r.n)}</td><td class="n">${wPct(r.mk, 0)}</td>
+        <td class="n">${wUsdB(r.buy)}</td><td class="n">${wUsdB(r.sell)}</td>
+        <td class="n ${r.rpnl == null ? '' : wCls(r.rpnl)}">${r.rpnl == null ? '—' : wUsd(r.rpnl, true)}</td>
+        <td class="n">${wUsd(r.fees)}</td><td class="dim">${r.status === 'closed' ? '決着' : '—'}</td></tr>`).join('')
+        || '<tr><td colspan="12" class="dim">当てはまる市場が無い</td></tr>'}</tbody></table>
+      <p class="sub">${wN0(rows.length)} 市場（試合の開始は UTC）。</p>`;
+    box.querySelectorAll('th[data-k]').forEach((h) => {
+      h.onclick = () => { if (TMS.k === h.dataset.k) TMS.d = -TMS.d; else { TMS.k = h.dataset.k; TMS.d = -1; } drawM(); };
+    });
+  };
+  document.getElementById('tmw').onchange = (e) => { TMS.wk = e.target.value; drawM(); };
+  document.getElementById('tmc').onchange = (e) => { TMS.cat = e.target.value; drawM(); };
+  drawM();
+  document.getElementById('tcopy').onclick = async (e) => {
+    try { await navigator.clipboard.writeText(a); e.target.textContent = 'コピーした'; } catch (er) { e.target.textContent = '失敗'; }
+  };
+  wireTabs();
+}
+async function renderTrackReports() {
+  const [m, R] = await Promise.all([trk('manifest'), trk('reports')]);
+  view.innerHTML = `${trkHead(m, 'rep')}
+    <p class="sub">クラウドのセッションが週ごとに書く読み解き。見つけたことは「仮説」として書く。</p>
+    ${R.slice().reverse().map((r) => `<section class="trep"><h3>${esc(r.date)} ${esc(r.title)}</h3>
+      <div class="tbody">${esc(r.body).replace(/\n/g, '<br>')}</div></section>`).join('') || '<p class="dim">まだ無い。</p>'}`;
+  wireTabs();
+}
+async function renderTrackLedger() {
+  const [m, L] = await Promise.all([trk('manifest'), trk('ledger')]);
+  const tb = (head, rows) => `<div class="wrap"><table class="career"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${rows.join('') || `<tr><td colspan="${head.length}" class="dim">無し</td></tr>`}</tbody></table></div>`;
+  view.innerHTML = `${trkHead(m, 'led')}
+    <h3>この追跡の決まり</h3>
+    ${tb(['日', '決まり'], (L.rules || []).map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.text)}</td></tr>`))}
+    <h3>今回の検査</h3>
+    ${tb(['項目', '結果', '中身'], m.checks.map((c) => `<tr><td>${esc(c.name)}</td>
+      <td class="${c.ok ? 'wpos' : 'wneg'}">${c.ok ? '通過' : '落ちた'}</td><td>${esc(c.detail)}</td></tr>`))}
+    <p class="sub">直近 7 日の呼び出し ${wN0(m.calls.week)} 回（上限 ${wN0(m.calls.limit)}）。</p>
+    <h3>収集の記録</h3>
+    ${tb(['回', 'どこまで', '窓（wallet × 週）', '呼び出し', '約定の行', '捨てた（sealed・hold・unlinked）', '止めた', '検査', '分'], L.runs.slice().reverse().map((r) => `<tr>
+      <td>${esc(r.run_id)}</td><td>〜 ${esc(r.until)}</td><td class="n">${wN0(r.windows)}</td><td class="n">${wN0(r.calls)}</td><td class="n">${wN0(r.rows)}</td>
+      <td class="n">${wN0(r.dropped.sealed || 0)}・${wN0(r.dropped.hold || 0)}・${wN0(r.dropped.unlinked || 0)}</td>
+      <td>${r.stopped ? (r.stopped === 'calls' ? '回数の上限' : '時間') : ''}</td><td>${esc(r.checks)}</td><td class="n">${r.minutes ?? ''}</td></tr>`))}
+    <p class="sub">捨てた行は数だけ。中身はどこにも書いていない。上限や時間で止めた回は、次の回に続きを取る。</p>
+    <h3>区画を開いた記録</h3>
+    ${tb(['日', '分野', '期間', '目的'], L.openings.map((o) => `<tr><td>${esc(o.date)}</td><td>${esc(o.cat)}</td><td>${esc(o.range)}</td><td>${esc(o.purpose)}</td></tr>`))}
+    <p class="sub">封印 ${esc(L.seal.seal)}・valid ${esc(L.seal.valid)}。</p>
+    <h3>仮説台帳</h3>
+    ${tb(['番号', '書いた日', '仮説', '分野'], L.hypotheses.map((h) => `<tr><td>${esc(h.id)}</td><td>${esc(h.date)}</td><td>${esc(h.text)}</td><td>${esc(h.cat)}</td></tr>`))}
+    <h3>一覧の変更</h3>
+    ${tb(['日', 'wallet', '変更', '理由'], L.watch_changes.map((c) => `<tr><td>${esc(c.date)}</td>
+      <td class="wa"><a href="#/track/w/${c.a}">${wShort(c.a)}</a></td><td>${esc(c.action)}</td><td>${esc(c.reason)}</td></tr>`))}`;
+  wireTabs();
+}
+
 async function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const nav = { schedule: 'on', standings: '', teams: '', players: '',
-                market: '', wallets: '', props: '', notes: '', reports: '' };
+                market: '', wallets: '', track: '', props: '', notes: '', reports: '' };
   try {
     view.innerHTML = '<p class="loading">読み込み中…</p>';
     if (parts[0] === 'notes') {
@@ -3071,6 +3303,13 @@ async function route() {
     } else if (parts[0] === 'wallet' && parts[1]) {
       nav.schedule = ''; nav.wallets = 'on';
       await renderWallet(parts[1]);
+    } else if (parts[0] === 'track') {
+      nav.schedule = ''; nav.track = 'on';
+      if (parts[1] === 'w' && parts[2]) await renderTrackWallet(parts[2].toLowerCase());
+      else if (parts[1] === 'list') await renderTrackList();
+      else if (parts[1] === 'reports') await renderTrackReports();
+      else if (parts[1] === 'ledger') await renderTrackLedger();
+      else await renderTrack();
     } else if (parts[0] === 'props') {
       /* #/props はカレンダーだけ。#/props/2026-11-06 でその日の板を出す */
       nav.schedule = ''; nav.props = 'on';
