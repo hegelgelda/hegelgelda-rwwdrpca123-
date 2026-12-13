@@ -3176,8 +3176,8 @@ async function renderTrackWallet(a) {
         <td class="n">${wN0(w.mkts)}</td><td class="n">${w.n ? wUsd(w.avg) : '—'}</td>
         <td class="n">${w.maker == null ? '—' : `${wPct(w.maker, 0)}・${wPct(w.maker_usd, 0)}`}</td>
         <td class="n ${wCls(w.rpnl)}">${wUsd(w.rpnl, true)}</td><td class="n">${wUsd(w.fees)}</td>
-        <td class="n">${wUsdB(w.open_cost)}</td>
-        <td class="n">${w.n ? `${wPct(w.ph.pre, 0)}・${wPct(w.ph.in, 0)}・${wPct(w.ph.post, 0)}` : '—'}</td>
+        <td class="n">${w.open_cost == null ? '—' : wUsdB(w.open_cost)}</td>
+        <td class="n">${w.ph ? `${wPct(w.ph.pre, 0)}・${wPct(w.ph.in, 0)}・${wPct(w.ph.post, 0)}` : '—'}</td>
         <td class="n">${wUsd(w.reb)}</td><td class="n dim">${w.valid_vol ? wUsdB(w.valid_vol) : ''}</td></tr>`).join('')}
       </tbody></table></div>
     <p class="sub">valid = NBA の 2026-11-11 〜 11-27 12:00 の試合（集計に入れるが、wallet から作った仮説の確かめには使わない）。
@@ -3203,7 +3203,8 @@ async function renderTrackWallet(a) {
     <div class="wrap"><table class="career">
       <thead><tr><th>分野</th><th class="n">期間</th><th class="n">PnL</th><th class="n">PnL の順位</th><th class="n">出来高の順位</th></tr></thead>
       <tbody>${lbc.flatMap((c) => d.lb.filter((x) => x.cat === c).map((x) => `<tr><td>${esc(c)}</td><td class="n">${esc(x.period)}</td>
-        <td class="n ${wCls(x.pnl)}">${wUsd(x.pnl, true)}</td><td class="n">${wN0(x.rank_pnl)}</td><td class="n">${wN0(x.rank_vol)}</td></tr>`)).join('')}
+        <td class="n ${wCls(x.pnl || 0)}">${x.pnl == null ? '—' : wUsd(x.pnl, true)}</td>
+        <td class="n">${x.rank_pnl == null ? '—' : wN0(x.rank_pnl)}</td><td class="n">${x.rank_vol == null ? '—' : wN0(x.rank_vol)}</td></tr>`)).join('')}
       </tbody></table></div>
     <h3>累計の損益（user-pnl）</h3>
     ${walLine(d.pm_pnl.map((p) => p[0].slice(5)), d.pm_pnl.map((p) => p[1]))}`;
@@ -3211,9 +3212,15 @@ async function renderTrackWallet(a) {
   document.getElementById('tmw').value = TMS.wk;
   const drawM = async () => {
     const box = document.getElementById('tmtab');
-    let M;
-    try { M = await trk(`w/${a}/${TMS.wk}`); } catch (e) { box.innerHTML = '<p class="dim">この週の表が無い。</p>'; return; }
-    const rows = M.rows.filter((r) => !TMS.cat || r.cat === TMS.cat)
+    let M, D;
+    try { [M, D] = await Promise.all([trk(`w/${a}/${TMS.wk}`), trk(`m/${TMS.wk}`)]); } catch (e) {
+      box.innerHTML = '<p class="dim">この週の表が無い。</p>'; return; }
+    /* 市場の名前・分野・印・開始は週ごとの共通の表（m/<週>.json）にあり、wallet の行は番号 i で引く */
+    const rows = M.rows.map((r) => { const m = D.markets[r.i] || {};
+      return { ...r, c: m.c, t: m.t || m.slug || m.c, cat: m.cat, mark: m.mark, st: m.st,
+        mk: r.n ? (r.mk_n || 0) / r.n : 0, buy: r.buy || 0, sell: r.sell || 0, vol: r.vol || 0, fees: r.fees || 0,
+        rpnl: r.closed || r.rpnl ? (r.rpnl || 0) : null, status: r.closed ? 'closed' : 'open' }; })
+      .filter((r) => !TMS.cat || r.cat === TMS.cat)
       .sort((x, y) => TMS.d * (((x[TMS.k] ?? -1e18) > (y[TMS.k] ?? -1e18)) - ((x[TMS.k] ?? -1e18) < (y[TMS.k] ?? -1e18))));
     const th = (k, lab, cls = 'n') => `<th class="${cls} ws ${TMS.k === k ? 'on' : ''}" data-k="${k}">${lab}${
       TMS.k === k ? (TMS.d < 0 ? ' ▼' : ' ▲') : ''}</th>`;
@@ -3222,11 +3229,11 @@ async function renderTrackWallet(a) {
         ${th('mk', 'maker')}${th('buy', '買い')}${th('sell', '売り')}${th('rpnl', '確定損益')}${th('fees', '手数料')}<th>状態</th></tr></thead>
       <tbody>${rows.map((r) => `<tr><td class="tt" title="${esc(r.c)}">${esc(r.t)}</td><td>${trkCat(r.cat)}</td>
         <td>${r.mark === 'valid' ? '<span class="tflag">valid</span>' : ''}</td>
-        <td class="n dim">${r.st ? esc(r.st.slice(5, 16).replace('T', ' ')) : '—'}</td>
+        <td class="n dim">${r.st ? esc(new Date(r.st * 1000).toISOString().slice(5, 16).replace('T', ' ')) : '—'}</td>
         <td class="n">${wUsdB(r.vol)}</td><td class="n">${wN0(r.n)}</td><td class="n">${wPct(r.mk, 0)}</td>
         <td class="n">${wUsdB(r.buy)}</td><td class="n">${wUsdB(r.sell)}</td>
         <td class="n ${r.rpnl == null ? '' : wCls(r.rpnl)}">${r.rpnl == null ? '—' : wUsd(r.rpnl, true)}</td>
-        <td class="n">${wUsd(r.fees)}</td><td class="dim">${r.status === 'closed' ? '決着' : '未決着'}</td></tr>`).join('')
+        <td class="n">${wUsd(r.fees)}</td><td class="dim">${r.status === 'closed' ? '決着' : '—'}</td></tr>`).join('')
         || '<tr><td colspan="12" class="dim">当てはまる市場が無い</td></tr>'}</tbody></table>
       <p class="sub">${wN0(rows.length)} 市場（試合の開始は UTC）。</p>`;
     box.querySelectorAll('th[data-k]').forEach((h) => {
@@ -3259,12 +3266,13 @@ async function renderTrackLedger() {
     <h3>今回の検査</h3>
     ${tb(['項目', '結果', '中身'], m.checks.map((c) => `<tr><td>${esc(c.name)}</td>
       <td class="${c.ok ? 'wpos' : 'wneg'}">${c.ok ? '通過' : '落ちた'}</td><td>${esc(c.detail)}</td></tr>`))}
-    <p class="sub">今週の呼び出し ${wN0(m.calls.week)} 回（上限 ${wN0(m.calls.limit)}）。</p>
+    <p class="sub">直近 7 日の呼び出し ${wN0(m.calls.week)} 回（上限 ${wN0(m.calls.limit)}）。</p>
     <h3>収集の記録</h3>
-    ${tb(['回', '範囲', '呼び出し', '行', '捨てた（sealed・hold・unlinked）', '検査', '分'], L.runs.slice().reverse().map((r) => `<tr>
-      <td>${esc(r.run_id)}</td><td>${esc(r.start)} 〜 ${esc(r.end)}</td><td class="n">${wN0(r.calls)}</td><td class="n">${wN0(r.rows)}</td>
-      <td class="n">${wN0(r.dropped.sealed)}・${wN0(r.dropped.hold)}・${wN0(r.dropped.unlinked)}</td><td>${esc(r.checks)}</td><td class="n">${r.minutes}</td></tr>`))}
-    <p class="sub">捨てた行は数だけ。中身はどこにも書いていない。</p>
+    ${tb(['回', 'どこまで', '窓（wallet × 週）', '呼び出し', '約定の行', '捨てた（sealed・hold・unlinked）', '止めた', '検査', '分'], L.runs.slice().reverse().map((r) => `<tr>
+      <td>${esc(r.run_id)}</td><td>〜 ${esc(r.until)}</td><td class="n">${wN0(r.windows)}</td><td class="n">${wN0(r.calls)}</td><td class="n">${wN0(r.rows)}</td>
+      <td class="n">${wN0(r.dropped.sealed || 0)}・${wN0(r.dropped.hold || 0)}・${wN0(r.dropped.unlinked || 0)}</td>
+      <td>${r.stopped ? (r.stopped === 'calls' ? '回数の上限' : '時間') : ''}</td><td>${esc(r.checks)}</td><td class="n">${r.minutes ?? ''}</td></tr>`))}
+    <p class="sub">捨てた行は数だけ。中身はどこにも書いていない。上限や時間で止めた回は、次の回に続きを取る。</p>
     <h3>区画を開いた記録</h3>
     ${tb(['日', '分野', '期間', '目的'], L.openings.map((o) => `<tr><td>${esc(o.date)}</td><td>${esc(o.cat)}</td><td>${esc(o.range)}</td><td>${esc(o.purpose)}</td></tr>`))}
     <p class="sub">封印 ${esc(L.seal.seal)}・valid ${esc(L.seal.valid)}。</p>

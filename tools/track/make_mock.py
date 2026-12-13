@@ -18,6 +18,7 @@ def addr(i):
 def main():
     shutil.rmtree(OUT, ignore_errors=True); (OUT / "w").mkdir(parents=True)
     wallets = []
+    MARKETS = {}
     for i in range(40):
         favs = R.sample(CATS, 3); size = R.choice([2e3, 2e4, 2e5, 1e6])
         a = addr(i); status = "removed" if i in (7, 31) else "active"
@@ -70,15 +71,18 @@ def main():
                 for j in range(R.randint(1, 8)):
                     vol = round(v * R.uniform(.05, .4), 2); n = max(1, int(vol / max(5, w["avg"] or 5)))
                     game = c.startswith("sports:") and R.random() > .3
-                    st = (dt.datetime.fromisoformat(w["week"]) + dt.timedelta(days=R.randint(0, 6), hours=R.choice([0, 1, 23]))).isoformat() + "Z" if game else None
+                    st = int((dt.datetime.fromisoformat(w["week"]).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=R.randint(0, 6), hours=R.choice([0, 1, 23]))).timestamp()) if game else None
                     mark = "valid" if c == "sports:nba" and game and w["week"] in WEEKS[3:6] else "open"
                     buy = round(vol * R.uniform(.3, 1), 2); closed = R.random() > .25
-                    rows.append({"c": "0x" + hashlib.sha1(f"{a}{w['week']}{c}{j}".encode()).hexdigest()[:8],
-                                 "t": f"（作り物）{c.split(':')[-1]} の市場 {j + 1}", "cat": c, "mark": mark, "st": st,
-                                 "n": n, "vol": vol, "mk": round(R.uniform(0, 1), 2), "buy": buy, "sell": round(vol - buy, 2),
-                                 "rpnl": round(vol * R.gauss(0, .1), 2) if closed else None,
-                                 "fees": round(vol * R.uniform(0, .01), 2), "status": "closed" if closed else "open"})
-            (OUT / "w" / a / f"{w['week']}.json").write_text(json.dumps({"week": w["week"], "rows": rows}, ensure_ascii=False, separators=(",", ":")))
+                    MK = MARKETS.setdefault(w["week"], [])
+                    MK.append({"c": "0x" + hashlib.sha1(f"{a}{w['week']}{c}{j}".encode()).hexdigest()[:8],
+                               "t": f"（作り物）{c.split(':')[-1]} の市場 {j + 1}", "slug": None, "cat": c, "mark": mark, "st": st})
+                    mk_n = int(n * R.uniform(0, 1))
+                    r = {"i": len(MK) - 1, "n": n, "vol": vol, "mk_n": mk_n, "mk_vol": round(vol * mk_n / n, 2), "buy": buy,
+                         "sell": round(vol - buy, 2), "fees": round(vol * R.uniform(0, .01), 2)}
+                    if closed: r["rpnl"] = round(vol * R.gauss(0, .1), 2); r["closed"] = 1
+                    rows.append(r)
+            (OUT / "w" / a / f"{w['week']}.json").write_text(json.dumps({"week": w["week"], "rows": rows, "reb": {}, "open_cost": None}, ensure_ascii=False, separators=(",", ":")))
         cats_w = last["cats"]
         wallets.append({"a": a, "status": status, "vol_w": last["vol"], "vol_all": round(sum(x["vol"] for x in weeks), 2),
                         "n_w": last["n"], "maker": last["maker"], "rpnl_w": last["rpnl"],
@@ -86,6 +90,9 @@ def main():
                         "reb_w": last["reb"], "top": max(cats_w, key=cats_w.get) if cats_w else None,
                         "cats_w": cats_w, "flags": flags,
                         "spark": [x["vol"] for x in weeks]})
+    (OUT / "m").mkdir()
+    for wk, ms in MARKETS.items():
+        (OUT / "m" / f"{wk}.json").write_text(json.dumps({"week": wk, "markets": ms}, ensure_ascii=False, separators=(",", ":")))
     vol = {c: [round(sum(json.loads((OUT / "w" / f"{x['a']}.json").read_text())["weeks"][k]["cats"].get(c, 0)
                          for x in wallets), 2) for k in range(len(WEEKS))] for c in CATS}
     act = {c: [sum(1 for x in wallets if json.loads((OUT / "w" / f"{x['a']}.json").read_text())["weeks"][k]["cats"].get(c))
@@ -95,9 +102,9 @@ def main():
                                                    "active_total": tot_act}, separators=(",", ":")))
     (OUT / "watch.json").write_text(json.dumps({"week": WEEKS[-1], "rows": wallets}, separators=(",", ":")))
     (OUT / "ledger.json").write_text(json.dumps({
-        "runs": [{"run_id": f"r{wk}", "start": wk, "end": (dt.date.fromisoformat(wk) + dt.timedelta(days=7)).isoformat(),
+        "runs": [{"run_id": f"r{wk}", "until": (dt.date.fromisoformat(wk) + dt.timedelta(days=7)).isoformat(), "windows": 40,
                   "calls": R.randint(2500, 5000), "rows": R.randint(200000, 900000), "dropped": {"sealed": R.randint(0, 9000), "hold": R.randint(0, 3000), "unlinked": R.randint(0, 50)},
-                  "checks": "ok", "minutes": R.randint(50, 95)} for wk in WEEKS],
+                  "stopped": None, "checks": "ok", "minutes": R.randint(50, 95)} for wk in WEEKS],
         "openings": [],
         "rules": [{"date": "2026-12-13", "text": "この追跡の wallet・仮説は NBA の封印の期間（2026-11-27 12:00 UTC 以降）では確かめない"},
                   {"date": "2026-12-13", "text": "Polymarket の合計（leaderboard の全分野・user-pnl・user-stats・還元）は残して出す"},
